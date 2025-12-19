@@ -1,55 +1,177 @@
 // dear imgui: standalone example application for GLFW + OpenGL 3, using programmable pipeline
 // If you are new to dear imgui, see examples/README.txt and documentation at the top of imgui.cpp.
 // (GLFW is a cross-platform general purpose library for handling windows, inputs, OpenGL/Vulkan graphics context creation, etc.)
-
+// IMGUI
 #include "imgui.h"
 #include "imgui_impl/imgui_impl_glfw.h"
 #include "imgui_impl/imgui_impl_opengl3.h"
 #include <stdio.h>
 
-#define IMGUI_IMPL_OPENGL_LOADER_GLAD
-
+// GLAD
 #include <glad/glad.h>  // Initialize with gladLoadGL()
 
+// GLFW
 #include <GLFW/glfw3.h> // Include glfw3.h after our OpenGL definitions
 #include <spdlog/spdlog.h>
 
-static void glfw_error_callback(int error, const char* description)
-{
+// GLM
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
+// ASSIMP
+#include <assimp/Importer.hpp>
+#include <assimp/scene.h>
+#include <assimp/postprocess.h>
+
+// STB_IMAGE
+#include "stb_image.h"
+
+// C++ CLASES
+#include <ctime>   // Do funkcji time()
+#include <cstdlib> // Do funkcji rand() i srand()
+
+// OPENGL CLASSES
+#include "Shader.h"
+#include "Camera.h"
+#include "SceneNode.h"
+
+static void glfw_error_callback(int error, const char *description) {
     fprintf(stderr, "Glfw Error %d: %s\n", error, description);
 }
 
 bool init();
 void init_imgui();
-
 void input();
 void update();
 void render();
-
 void imgui_begin();
 void imgui_render();
 void imgui_end();
-
 void end_frame();
 
-constexpr int32_t WINDOW_WIDTH  = 1920;
+//movement
+void mouse_callback(GLFWwindow *window, double xpos, double ypos);
+void scroll_callback(GLFWwindow *window, double xoffset, double yoffset);
+void key_callback(GLFWwindow *window, int key, int scancode, int action, int mods);
+
+//deltaTime
+void calculateDeltaTime();
+
+//===================Consts===================
+constexpr int32_t WINDOW_WIDTH = 1920;
 constexpr int32_t WINDOW_HEIGHT = 1080;
 
-GLFWwindow* window = nullptr;
+GLFWwindow *window = nullptr;
 
 // Change these to lower GL version like 4.5 if GL 4.6 can't be initialized on your machine
-const     char*   glsl_version     = "#version 460";
+const char *glsl_version = "#version 460";
 constexpr int32_t GL_VERSION_MAJOR = 4;
 constexpr int32_t GL_VERSION_MINOR = 6;
 
-bool   show_demo_window    = true;
-bool   show_another_window = false;
-ImVec4 clear_color         = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
+ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
 
-int main(int, char**)
-{
-    if (!init())
-    {
+//===================Settings===================
+// Rozmiar siatki domków
+const int gridSizeX = 200;
+const int gridSizeZ = 200;
+float spacing = 10.0f; // Odstępy między domkami
+
+//===================OpenGL===================
+//camera
+Camera camera(glm::vec3(0.0f, 0.0f, 10.0f)); // Startowa pozycja kamery
+bool firstMouse = true;
+float lastX = WINDOW_WIDTH / 2.0f;
+float lastY = WINDOW_HEIGHT / 2.0f;
+
+//modes
+bool guiMode = true; // Czy kursor jest widoczny (tryb GUI) czy sterujemy kamerą
+bool pointLightAnimate = true; // Checkbox: czy animować latające światło
+
+//obiekty sceny - Shadery
+Shader *objectShader = nullptr;
+Shader *lightSourceShader = nullptr;
+
+//VBO, VAO dla geometrii
+unsigned int wallsVBO, wallsVAO; // Kostka (ściany)
+unsigned int lightSourceVAO;     // Kostka (wizualizacja światła)
+unsigned int roofVAO, roofVBO;   // Piramida (dach)
+unsigned int floorVAO, floorVBO; // Płaszczyzna (podłoga)
+
+
+// --- INSTANCJONOWANIE (Optymalizacja) ---
+// Bufory instancji przechowują macierze transformacji dla każdego domku
+unsigned int instanceVBO;      // VBO dla ścian
+unsigned int roofInstanceVBO;  // VBO dla dachów
+unsigned int amountOfHouses;   // Całkowita liczba domków (X * Z)
+std::vector<glm::mat4> modelMatrices; // Macierze ścian w RAM
+std::vector<glm::mat4> roofMatrices;  // Macierze dachów w RAM
+
+
+// --- GRAF SCENY (Scene Graph) ---
+// Węzły hierarchii - dzięki temu transformacja rodzica wpływa na dzieci
+SceneNode *root;
+SceneNode *domkiNode; // Grupa trzymająca wszystkie domki
+SceneNode *floorNode;
+SceneNode *sunNode;         // Węzeł dla słońca
+SceneNode *pointLightNode;  // Węzeł dla latającej kulki
+std::vector<SceneNode *> spotLightNodes; // Węzły reflektorów
+std::vector<SceneNode *> domkiNodes; // Lista wskaźników do łatwego dostępu
+std::vector<SceneNode *> dachNodes;
+
+
+// Tekstury (Diffuse + Specular dla Blinn-Phong)
+unsigned int diffuseMapWalls;
+unsigned int diffuseMapRoof;
+unsigned int diffuseMapFloor;
+unsigned int specularMapWalls;
+unsigned int specularMapRoof;
+unsigned int specularMapFloor;
+
+// timing
+float deltaTime = 0.0f;
+float lastFrame = 0.0f;
+
+// lighting
+// --- 1. ŚWIATŁO KIERUNKOWE (Słońce) ---
+glm::vec3 dirLightDirection = glm::vec3(-0.2f, -1.0f, -0.3f);
+glm::vec3 dirLightColor = glm::vec3(1.0f, 1.0f, 1.0f);
+bool dirLightOn = true;
+
+// --- 2. ŚWIATŁO PUNKTOWE (Latająca kulka) ---
+glm::vec3 pointLightPos = glm::vec3(0.0f, 1.0f, 0.0f);
+glm::vec3 pointLightColor = glm::vec3(1.0f, 1.0f, 1.0f);
+bool pointLightOn = true;
+
+// --- 3. REFLEKTORY (Dwa niezależne spoty) ---
+struct SpotLightSettings {
+    glm::vec3 position;
+    glm::vec3 direction;
+    glm::vec3 color;
+    bool isOn;
+};
+
+// Konfiguracja reflektorów - ustawione tak, aby oświetlały dwa różne domki
+SpotLightSettings spotLights[2] = {
+        // Reflektor 1 (Biały) - oświetla ścianę domku
+        {
+                glm::vec3(-6.4f, 3.2f, 10.7f),
+                glm::vec3(0.9f, -1.0f, 1.0f),
+                glm::vec3(1.0f, 1.0f, 1.0f),
+                true
+        },
+        // Reflektor 2 (Niebieski) - oświetla dach innego domku
+        {
+                glm::vec3(15.2f, 7.8f, 5.3f),
+                glm::vec3(0.0f, -1.0f, 0.0f),
+                glm::vec3(0.5f, 0.8f, 1.0f),
+                true
+        }
+};
+
+//===================main loop===================
+int main(int, char **) {
+    if (!init()) {
         spdlog::error("Failed to initialize project!");
         return EXIT_FAILURE;
     }
@@ -58,28 +180,29 @@ int main(int, char**)
     init_imgui();
     spdlog::info("Initialized ImGui.");
 
-    // Main loop
-    while (!glfwWindowShouldClose(window))
-    {
-        // Process I/O operations here
+    // Główna pętla programu
+    while (!glfwWindowShouldClose(window)) {
+
+        calculateDeltaTime();
+
+        // Obsługa wejścia (klawiatura/mysz)
         input();
 
-        // Update game objects' state here
+        // Logika gry / aktualizacja pozycji
         update();
 
-        // OpenGL rendering code here
+        // Rysowanie sceny
         render();
 
-        // Draw ImGui
+        // Rysowanie GUI
         imgui_begin();
-        imgui_render(); // edit this function to add your own ImGui controls
-        imgui_end(); // this call effectively renders ImGui
+        imgui_render();
+        imgui_end();
 
-        // End frame and swap buffers (double buffering)
         end_frame();
     }
 
-    // Cleanup
+    // Sprzątanie po zamknięciu
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
@@ -90,163 +213,862 @@ int main(int, char**)
     return 0;
 }
 
-bool init()
-{
-    // Setup window
+//===================Functions form loop===================
+
+void input() {
+    // Jeśli jesteśmy w trybie GUI (kursor widoczny), nie ruszamy kamerą
+    if (guiMode) {
+        return;
+    }
+
+    // Standardowe sterowanie WSAD
+    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
+        camera.ProcessKeyboard(FORWARD, deltaTime);
+    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
+        camera.ProcessKeyboard(BACKWARD, deltaTime);
+    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
+        camera.ProcessKeyboard(LEFT, deltaTime);
+    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
+        camera.ProcessKeyboard(RIGHT, deltaTime);
+
+    // Ruch góra/dół
+    if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
+        camera.ProcessKeyboard(UP, deltaTime); // Spacja - Góra
+    if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
+        camera.ProcessKeyboard(DOWN, deltaTime); // Lewy Shift - Dół
+}
+
+void update() {
+    float time = glfwGetTime();
+    float radius = 10.0f;
+    float speed = 1.0f;
+
+    // --- ANIMACJA ŚWIATŁA W GRAFIE ---
+    // Aktualizujemy pozycję w węźle grafu, a updateGlobal() przeliczy macierz
+    if (pointLightNode && pointLightAnimate) {
+        pointLightNode->Position.x = sin(time * speed) * radius;
+        pointLightNode->Position.z = cos(time * speed) * radius;
+        pointLightNode->updateLocalTransform();
+    }
+
+    // Słońce podąża za kierunkiem (wizualizacja)
+    if (sunNode) {
+        sunNode->Position = -glm::normalize(dirLightDirection) * 20.0f;
+        sunNode->updateLocalTransform();
+    }
+
+    // Aktualizujemy CAŁY GRAF SCENY
+    if (root) root->updateGlobal();
+}
+
+void render() {
+    glClearColor(clear_color.x, clear_color.y, clear_color.z, clear_color.w);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    // ==============================================
+    // === KONFIGURACJA SHADERA OBIEKTÓW ===
+    // ==============================================
+    objectShader->use();
+    objectShader->setVec3("viewPos", camera.Position);
+    objectShader->setFloat("material.shininess", 32.0f); // Parametr dla Blinn-Phong
+
+    // === 1. ŚWIATŁO KIERUNKOWE ===
+    objectShader->setVec3("dirLight.direction", dirLightDirection);
+    // Jeśli wyłączone -> kolor czarny (0,0,0)
+    glm::vec3 dirColorFinal = dirLightOn ? dirLightColor : glm::vec3(0.0f);
+    objectShader->setVec3("dirLight.ambient", dirColorFinal * 0.1f);
+    objectShader->setVec3("dirLight.diffuse", dirColorFinal * 0.5f);
+    objectShader->setVec3("dirLight.specular", dirColorFinal * 1.0f);
+
+    // === 2. ŚWIATŁO PUNKTOWE ===
+    // Pobieramy aktualną pozycję z grafu sceny (globalTransform)
+    glm::vec3 worldPosPoint = glm::vec3(pointLightNode->globalTransform[3]);
+    objectShader->setVec3("pointLights[0].position", worldPosPoint);
+
+    glm::vec3 pointColorFinal = pointLightOn ? pointLightColor : glm::vec3(0.0f);
+    objectShader->setVec3("pointLights[0].ambient", pointColorFinal * 0.1f);
+    objectShader->setVec3("pointLights[0].diffuse", pointColorFinal * 0.8f);
+    objectShader->setVec3("pointLights[0].specular", pointColorFinal * 1.0f);
+
+    // Tłumienie (Attenuation)
+    objectShader->setFloat("pointLights[0].constant", 1.0f);
+    objectShader->setFloat("pointLights[0].linear", 0.09f);
+    objectShader->setFloat("pointLights[0].quadratic", 0.032f);
+
+    // === 3. REFLEKTORY (2 sztuki) ===
+    for (int i = 0; i < 2; i++) {
+        // Pozycja z grafu sceny
+        glm::vec3 worldPosSpot = glm::vec3(spotLightNodes[i]->globalTransform[3]);
+
+        std::string number = std::to_string(i);
+        objectShader->setVec3("spotLights[" + number + "].position", worldPosSpot);
+        objectShader->setVec3("spotLights[" + number + "].direction", spotLights[i].direction);
+
+        glm::vec3 spotColorFinal = spotLights[i].isOn ? spotLights[i].color : glm::vec3(0.0f);
+        objectShader->setVec3("spotLights[" + number + "].ambient", spotColorFinal * 0.1f);
+        objectShader->setVec3("spotLights[" + number + "].diffuse", spotColorFinal * 1.0f);
+        objectShader->setVec3("spotLights[" + number + "].specular", spotColorFinal * 1.0f);
+
+        // Parametry tłumienia i kąta świecenia (CutOff)
+        objectShader->setFloat("spotLights[" + number + "].constant", 1.0f);
+        objectShader->setFloat("spotLights[" + number + "].linear", 0.09f);
+        objectShader->setFloat("spotLights[" + number + "].quadratic", 0.032f);
+        objectShader->setFloat("spotLights[" + number + "].cutOff", glm::cos(glm::radians(12.5f)));
+        objectShader->setFloat("spotLights[" + number + "].outerCutOff", glm::cos(glm::radians(15.0f)));
+    }
+
+    // === MACIERZE WIDOKU ===
+    glm::mat4 projection = glm::perspective(glm::radians(camera.Zoom),
+                                            (float) WINDOW_WIDTH / (float) WINDOW_HEIGHT,
+                                            0.1f, 500.0f); // Far plane 500.0f żeby widzieć całą siatkę
+    glm::mat4 view = camera.GetViewMatrix();
+    objectShader->setMat4("projection", projection);
+    objectShader->setMat4("view", view);
+
+    // ==============================================
+    // === RYSOWANIE PODŁOGI ===
+    // ==============================================
+    objectShader->setBool("isInstanced", false); // Podłoga nie jest instancjonowana
+
+    glBindVertexArray(floorVAO);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, diffuseMapFloor);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, specularMapFloor);
+
+    // Bierzemy macierz z grafu sceny (podłoga jest dzieckiem Root)
+    objectShader->setMat4("model", floorNode->globalTransform);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+
+    // ==============================================
+    // === RYSOWANIE DOMKÓW (Instancjonowanie) ===
+    // ==============================================
+    objectShader->setBool("isInstanced", true); // WŁĄCZAMY tryb instancji w shaderze
+
+    // A) ŚCIANY DOMKÓW (Kostki)
+    glBindVertexArray(wallsVAO);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, diffuseMapWalls);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, specularMapWalls);
+
+    // Rysujemy 40000 domków jednym wywołaniem (korzystając z bufora instanceVBO)
+    glDrawArraysInstanced(GL_TRIANGLES, 0, 36, amountOfHouses);
+
+    // B) DACHY DOMKÓW (Piramidy)
+    glBindVertexArray(roofVAO);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, diffuseMapRoof);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, specularMapRoof);
+
+    // Rysujemy 40000 dachów jednym wywołaniem
+    glDrawArraysInstanced(GL_TRIANGLES, 0, 12, amountOfHouses);
+
+    // ==============================================
+    // === WIZUALIZACJA ŚWIATEŁ (Kostki) ===
+    // ==============================================
+    lightSourceShader->use();
+    lightSourceShader->setMat4("projection", projection);
+    lightSourceShader->setMat4("view", view);
+
+    glBindVertexArray(lightSourceVAO);
+    glm::vec3 offColor = glm::vec3(0.2f, 0.2f, 0.2f); // Szary kolor jak wyłączone
+
+    // 1. SŁOŃCE
+    lightSourceShader->setMat4("model", sunNode->globalTransform);
+    lightSourceShader->setVec3("lightColor", dirLightOn ? dirLightColor : offColor);
+    glDrawArrays(GL_TRIANGLES, 0, 36);
+
+    // 2. KULKA
+    lightSourceShader->setMat4("model", pointLightNode->globalTransform);
+    lightSourceShader->setVec3("lightColor", pointLightOn ? pointLightColor : offColor);
+    glDrawArrays(GL_TRIANGLES, 0, 36);
+
+    // 3. REFLEKTORY
+    for (int i = 0; i < 2; i++) {
+        lightSourceShader->setMat4("model", spotLightNodes[i]->globalTransform);
+        lightSourceShader->setVec3("lightColor", spotLights[i].isOn ? spotLights[i].color : offColor);
+        glDrawArrays(GL_TRIANGLES, 0, 36);
+    }
+}
+
+
+//===================my additional functions===================
+// Standardowe ładowanie tekstur przez STB_IMAGE
+unsigned int loadTexture(char const *path) {
+    unsigned int textureID;
+    glGenTextures(1, &textureID);
+
+    int width, height, nrComponents;
+    unsigned char *data = stbi_load(path, &width, &height, &nrComponents, 0);
+    if (data) {
+        GLenum format;
+        if (nrComponents == 1) format = GL_RED;
+        else if (nrComponents == 3) format = GL_RGB;
+        else if (nrComponents == 4) format = GL_RGBA;
+
+        glBindTexture(GL_TEXTURE_2D, textureID);
+        glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
+        glGenerateMipmap(GL_TEXTURE_2D);
+
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+        stbi_image_free(data);
+    } else {
+        std::cout << "Texture failed to load at path: " << path << std::endl;
+        stbi_image_free(data);
+    }
+
+    return textureID;
+}
+
+void calculateDeltaTime() {
+    GLfloat currentFrame = glfwGetTime();
+    deltaTime = currentFrame - lastFrame;
+    lastFrame = currentFrame;
+}
+
+
+//===================inti functions===================
+
+bool init() {
+    srand(time(nullptr)); // Ziarno losowości dla obrotów domków
+    // ==============================================
+    // === INICJALIZACJA GLFW I OKNA ===
+    // ==============================================
     glfwSetErrorCallback(glfw_error_callback);
-    if (!glfwInit()) 
-    {
+    if (!glfwInit()) {
         spdlog::error("Failed to initalize GLFW!");
         return false;
     }
 
-    // GL 4.6 + GLSL 460
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, GL_VERSION_MAJOR);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, GL_VERSION_MINOR);
-    glfwWindowHint(GLFW_OPENGL_PROFILE,        GLFW_OPENGL_CORE_PROFILE);  // 3.2+ only
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);            // 3.0+ only
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 
-    // Create window with graphics context
-    window = glfwCreateWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "Dear ImGui GLFW+OpenGL4 example", NULL, NULL);
-    if (window == NULL)
-    {
+    window = glfwCreateWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "OpenGL Project", NULL, NULL);
+    if (window == NULL) {
         spdlog::error("Failed to create GLFW Window!");
         return false;
     }
 
     glfwMakeContextCurrent(window);
-    glfwSwapInterval(1); // Enable VSync - fixes FPS at the refresh rate of your screen
+    glfwSwapInterval(1); // VSync (limit klatek do odświeżania monitora)
 
-    bool err = !gladLoadGLLoader((GLADloadproc)glfwGetProcAddress);
-
-    if (err)
-    {
+    if (!gladLoadGLLoader((GLADloadproc) glfwGetProcAddress)) {
         spdlog::error("Failed to initialize OpenGL loader!");
         return false;
     }
 
+    glEnable(GL_DEPTH_TEST);
+
+    camera.MovementSpeed = 20.0f; // Szybsza kamera dla dużej mapy
+
+    // ==============================================
+    // === KOMPILACJA SHADERÓW ===
+    // ==============================================
+    std::string rootPath = PROJECT_SOURCE_DIR;
+    for (auto &c: rootPath) { if (c == '\\') c = '/'; }
+
+    std::string lightVertPath = rootPath + "/res/shaders/lightSourceShader.vert";
+    std::string lightFragPath = rootPath + "/res/shaders/lightSourceShader.frag";
+    std::string objVertPath = rootPath + "/res/shaders/objectShader.vert";
+    std::string objFragPath = rootPath + "/res/shaders/objectShader.frag";
+
+    objectShader = new Shader(objVertPath.c_str(), objFragPath.c_str());
+    lightSourceShader = new Shader(lightVertPath.c_str(), lightFragPath.c_str());
+
+    // ==============================================
+    // === DANE WIERZCHOŁKÓW ===
+    // ==============================================
+
+    // Kostka (Ściany)
+    float vertices[] = {
+            // Pozycje            // Normalne         // UV
+
+            // TYŁ (Back face)
+            -0.5f, -0.5f, -0.5f,  0.0f,  0.0f, -1.0f,  0.0f, 0.0f,
+            0.5f,  0.5f, -0.5f,  0.0f,  0.0f, -1.0f,  1.0f, 1.0f,
+            0.5f, -0.5f, -0.5f,  0.0f,  0.0f, -1.0f,  0.0f, 1.0f,
+            0.5f,  0.5f, -0.5f,  0.0f,  0.0f, -1.0f,  1.0f, 1.0f,
+            -0.5f, -0.5f, -0.5f,  0.0f,  0.0f, -1.0f,  0.0f, 0.0f,
+            -0.5f,  0.5f, -0.5f,  0.0f,  0.0f, -1.0f,  1.0f, 0.0f,
+
+            // PRZÓD (Front face)
+            -0.5f, -0.5f,  0.5f,  0.0f,  0.0f,  1.0f,  0.0f, 0.0f,
+            0.5f, -0.5f,  0.5f,  0.0f,  0.0f,  1.0f,  0.0f, 1.0f,
+            0.5f,  0.5f,  0.5f,  0.0f,  0.0f,  1.0f,  1.0f, 1.0f,
+            0.5f,  0.5f,  0.5f,  0.0f,  0.0f,  1.0f,  1.0f, 1.0f,
+            -0.5f,  0.5f,  0.5f,  0.0f,  0.0f,  1.0f,  1.0f, 0.0f,
+            -0.5f, -0.5f,  0.5f,  0.0f,  0.0f,  1.0f,  0.0f, 0.0f,
+
+            // LEWA (Left face)
+            -0.5f,  0.5f,  0.5f, -1.0f,  0.0f,  0.0f,  1.0f, 1.0f,
+            -0.5f,  0.5f, -0.5f, -1.0f,  0.0f,  0.0f,  1.0f, 0.0f,
+            -0.5f, -0.5f, -0.5f, -1.0f,  0.0f,  0.0f,  0.0f, 0.0f,
+            -0.5f, -0.5f, -0.5f, -1.0f,  0.0f,  0.0f,  0.0f, 0.0f,
+            -0.5f, -0.5f,  0.5f, -1.0f,  0.0f,  0.0f,  0.0f, 1.0f,
+            -0.5f,  0.5f,  0.5f, -1.0f,  0.0f,  0.0f,  1.0f, 1.0f,
+
+            // PRAWA (Right face)
+            0.5f,  0.5f,  0.5f,  1.0f,  0.0f,  0.0f,  1.0f, 0.0f,
+            0.5f, -0.5f, -0.5f,  1.0f,  0.0f,  0.0f,  0.0f, 1.0f,
+            0.5f,  0.5f, -0.5f,  1.0f,  0.0f,  0.0f,  1.0f, 1.0f,
+            0.5f, -0.5f, -0.5f,  1.0f,  0.0f,  0.0f,  0.0f, 1.0f,
+            0.5f,  0.5f,  0.5f,  1.0f,  0.0f,  0.0f,  1.0f, 0.0f,
+            0.5f, -0.5f,  0.5f,  1.0f,  0.0f,  0.0f,  0.0f, 0.0f,
+
+            // DÓŁ (Bottom face)
+            -0.5f, -0.5f, -0.5f,  0.0f, -1.0f,  0.0f,  1.0f, 0.0f,
+            0.5f, -0.5f, -0.5f,  0.0f, -1.0f,  0.0f,  1.0f, 1.0f,
+            0.5f, -0.5f,  0.5f,  0.0f, -1.0f,  0.0f,  0.0f, 1.0f,
+            0.5f, -0.5f,  0.5f,  0.0f, -1.0f,  0.0f,  0.0f, 1.0f,
+            -0.5f, -0.5f,  0.5f,  0.0f, -1.0f,  0.0f,  0.0f, 0.0f,
+            -0.5f, -0.5f, -0.5f,  0.0f, -1.0f,  0.0f,  1.0f, 0.0f,
+
+            // GÓRA (Top face)
+            -0.5f,  0.5f, -0.5f,  0.0f,  1.0f,  0.0f,  1.0f, 0.0f,
+            0.5f,  0.5f,  0.5f,  0.0f,  1.0f,  0.0f,  0.0f, 1.0f,
+            0.5f,  0.5f, -0.5f,  0.0f,  1.0f,  0.0f,  1.0f, 1.0f,
+            0.5f,  0.5f,  0.5f,  0.0f,  1.0f,  0.0f,  0.0f, 1.0f,
+            -0.5f,  0.5f, -0.5f,  0.0f,  1.0f,  0.0f,  1.0f, 0.0f,
+            -0.5f,  0.5f,  0.5f,  0.0f,  1.0f,  0.0f,  0.0f, 0.0f
+    };
+
+    // Piramida (Dach)
+    float roofVertices[] = {
+            // Przód
+            // X, Y, Z   // Normalne       // UV
+            -0.5f, 0.0f, 0.5f,       0.0f, 0.5f, 1.0f,  0.0f, 1.0f,
+            0.5f, 0.0f, 0.5f,       0.0f, 0.5f, 1.0f,  1.0f, 1.0f,
+            0.0f, 0.5f, 0.0f,       0.0f, 0.5f, 1.0f,  0.5f, 0.0f,
+
+            // Prawa
+            0.5f, 0.0f, 0.5f,       1.0f, 0.5f, 0.0f,  0.0f, 1.0f,
+            0.5f, 0.0f, -0.5f,      1.0f, 0.5f, 0.0f,  1.0f, 1.0f,
+            0.0f, 0.5f, 0.0f,       1.0f, 0.5f, 0.0f,  0.5f, 0.0f,
+
+            // Tył
+            0.5f, 0.0f, -0.5f,      0.0f, 0.5f, -1.0f, 0.0f, 1.0f,
+            -0.5f, 0.0f, -0.5f,      0.0f, 0.5f, -1.0f, 1.0f, 1.0f,
+            0.0f, 0.5f, 0.0f,       0.0f, 0.5f, -1.0f, 0.5f, 0.0f,
+
+            // Lewa
+            -0.5f, 0.0f, -0.5f,     -1.0f, 0.5f, 0.0f,  0.0f, 1.0f,
+            -0.5f, 0.0f, 0.5f,      -1.0f, 0.5f, 0.0f,  1.0f, 1.0f,
+            0.0f, 0.5f, 0.0f,      -1.0f, 0.5f, 0.0f,  0.5f, 0.0f
+    };
+
+    // ==============================================
+    // === ŁADOWANIE TEKSTUR ===
+    // ==============================================
+    diffuseMapWalls = loadTexture((rootPath + "/res/textures/container2.png").c_str());
+    diffuseMapRoof = loadTexture((rootPath + "/res/textures/blue_wooden_roof.jpg").c_str());
+    diffuseMapFloor = loadTexture((rootPath + "/res/textures/Poliigon_GrassPatchyGround.jpg").c_str());
+    specularMapWalls = loadTexture((rootPath + "/res/textures/container2_specular.png").c_str());
+    specularMapRoof = loadTexture((rootPath + "/res/textures/blue_wooden_roof_specular.png").c_str());
+    specularMapFloor = loadTexture((rootPath + "/res/textures/Poliigon_GrassPatchyGround_specular.jpg").c_str());
+
+    // ==============================================
+    // === GENEROWANIE GRAFU SCENY I POZYCJI ===
+    // ==============================================
+    // Obliczamy offset, żeby siatka domków była wycentrowana w (0,0,0)
+    float startOffsetX = ((gridSizeX - 1) * spacing) / 2.0f;
+    float startOffsetZ = ((gridSizeZ - 1) * spacing) / 2.0f;
+
+    modelMatrices.clear();
+    roofMatrices.clear();
+
+    amountOfHouses = gridSizeX * gridSizeZ; // Ilość instancji
+
+    modelMatrices.resize(amountOfHouses);
+    roofMatrices.resize(amountOfHouses);
+
+    // Budowa korzenia Grafu Sceny
+    root = new SceneNode("Root");
+    domkiNode = new SceneNode("Domki");
+    root->addChild(domkiNode); // Podpinamy grupę domków pod korzeń
+
+    // Węzeł podłogi
+    floorNode = new SceneNode("Podloga");
+    floorNode->Position = glm::vec3(0.0f);
+    floorNode->Scale = glm::vec3(1.0f);
+    floorNode->updateLocalTransform();
+    root->addChild(floorNode); // Podłoga też jest dzieckiem korzenia
+
+    int index = 0;
+    // Pętla generująca domki na siatce X * Z
+    for (int z = 0; z < gridSizeZ; z++) {
+        for (int x = 0; x < gridSizeX; x++) {
+
+            float xPos = (x * spacing) - startOffsetX;
+            float zPos = (z * spacing) - startOffsetZ;
+
+            // Tworzymy węzły dla pojedynczego domku
+            auto *domek = new SceneNode("Domek_" + std::to_string(index));
+            auto *dach = new SceneNode("Dach_" + std::to_string(index));
+
+            // Losowy obrót, żeby osiedle wyglądało naturalniej
+            float randomRotY = (float)(rand() % 31) - 15.0f;
+
+            // Konfiguracja Domku (Rodzic)
+            domek->Position = glm::vec3(xPos, 0.0f, zPos);
+            domek->Scale = glm::vec3(2.0f); // Skala 2.0
+            domek->Rotation = glm::vec3(0.0f, randomRotY, 0.0f);
+            domek->updateLocalTransform();
+
+            // Konfiguracja Dachu (Dziecko)
+            // Dach podnosimy o 0.5 (na szczyt kostki), bo jego geometria zaczyna się od 0
+            dach->Position = glm::vec3(0.0f, 0.5f, 0.0f);
+            dach->Scale = glm::vec3(1.0f);
+            dach->updateLocalTransform();
+
+            // Budowa hierarchii: Domek -> Dach
+            domek->addChild(dach);
+            domkiNode->addChild(domek);
+
+            // Zapisujemy wskaźniki, żeby mieć do nich dostęp w GUI
+            domkiNodes.push_back(domek);
+            dachNodes.push_back(dach);
+
+            index++;
+        }
+    }
+
+    // Dodajemy światła do Grafu Sceny (żeby ruszały się razem z całą sceną)
+
+    // 1. SŁOŃCE
+    sunNode = new SceneNode("Slonce_Wizualizacja");
+    sunNode->Position = -glm::normalize(dirLightDirection) * 20.0f;
+    sunNode->Scale = glm::vec3(1.5f);
+    sunNode->updateLocalTransform();
+    root->addChild(sunNode);
+
+    // 2. KULKA LATAJĄCA
+    pointLightNode = new SceneNode("Latajaca_Kulka");
+    pointLightNode->Position = pointLightPos;
+    pointLightNode->Scale = glm::vec3(0.5f);
+    pointLightNode->updateLocalTransform();
+    root->addChild(pointLightNode);
+
+    // 3. REFLEKTORY
+    spotLightNodes.clear();
+    for (int i = 0; i < 2; i++) {
+        std::string name = "Reflektor_" + std::to_string(i);
+        SceneNode *spotNode = new SceneNode(name);
+
+        spotNode->Position = spotLights[i].position;
+        spotNode->Scale = glm::vec3(0.3f);
+        spotNode->updateLocalTransform();
+
+        root->addChild(spotNode);
+        spotLightNodes.push_back(spotNode);
+    }
+
+    // Obliczanie rozmiaru podłogi (żeby pasowała idealnie do siatki domków)
+    float mapSizeX = gridSizeX * spacing;
+    float mapSizeZ = gridSizeZ * spacing;
+
+    float halfSizeX = mapSizeX / 2.0f;
+    float halfSizeZ = mapSizeZ / 2.0f;
+
+    float uvTilingX = (float) gridSizeX;
+    float uvTilingZ = (float) gridSizeZ;
+
+    float floorY = -1.01f;
+
+    float floorVertices[] = {
+            // Pozycje (X, Y, Z)          // Normalne       // UV
+            halfSizeX, floorY,  halfSizeZ,   0.0f, 1.0f, 0.0f,  uvTilingX, 0.0f,
+            -halfSizeX, floorY,  halfSizeZ,   0.0f, 1.0f, 0.0f,  0.0f,      0.0f,
+            -halfSizeX, floorY, -halfSizeZ,   0.0f, 1.0f, 0.0f,  0.0f,      uvTilingZ,
+
+            halfSizeX, floorY,  halfSizeZ,   0.0f, 1.0f, 0.0f,  uvTilingX, 0.0f,
+            -halfSizeX, floorY, -halfSizeZ,   0.0f, 1.0f, 0.0f,  0.0f,      uvTilingZ,
+            halfSizeX, floorY, -halfSizeZ,   0.0f, 1.0f, 0.0f,  uvTilingX, uvTilingZ
+    };
+
+
+    // --- BUFORY DLA INSTANCJI ---
+    // Tworzymy VBO, które będą trzymać macierze dla każdego z 40000 domków
+
+    // 1. VBO dla Ścian
+    glGenBuffers(1, &instanceVBO);
+    glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
+    glBufferData(GL_ARRAY_BUFFER, amountOfHouses * sizeof(glm::mat4), nullptr, GL_DYNAMIC_DRAW);
+
+    // 2. VBO dla Dachów
+    glGenBuffers(1, &roofInstanceVBO);
+    glBindBuffer(GL_ARRAY_BUFFER, roofInstanceVBO);
+    glBufferData(GL_ARRAY_BUFFER, amountOfHouses * sizeof(glm::mat4), nullptr, GL_DYNAMIC_DRAW);
+
+    // ==========================================================
+    // === KONFIGURACJA VAO (Vertex Array Objects) ===
+    // ==============================================
+
+    // --- VAO ŚCIAN ---
+    glGenVertexArrays(1, &wallsVAO);
+    glGenBuffers(1, &wallsVBO);
+
+    glBindVertexArray(wallsVAO);
+
+    // Wgrywamy geometrię kostki
+    glBindBuffer(GL_ARRAY_BUFFER, wallsVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+
+    // Atrybuty wierzchołka (Pozycja, Normalna, UV)
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) 0);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) (3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) (6 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+
+    // Atrybuty instancji (Macierz Modelu 4x4)
+    // Macierz zajmuje 4 sloty atrybutów (loc 3, 4, 5, 6)
+    glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
+    std::size_t vec4Size = sizeof(glm::vec4);
+
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 4 * vec4Size, (void *) 0);
+    glVertexAttribDivisor(3, 1);
+
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, 4 * vec4Size, (void *) (vec4Size));
+    glVertexAttribDivisor(4, 1);
+
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE, 4 * vec4Size, (void *) (2 * vec4Size));
+    glVertexAttribDivisor(5, 1);
+
+    glEnableVertexAttribArray(6);
+    glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, 4 * vec4Size, (void *) (3 * vec4Size));
+    glVertexAttribDivisor(6, 1);
+
+    // --- VAO DACHU ---
+    glGenVertexArrays(1, &roofVAO);
+    glGenBuffers(1, &roofVBO);
+
+    glBindVertexArray(roofVAO);
+
+    // Geometria dachu (piramida)
+    glBindBuffer(GL_ARRAY_BUFFER, roofVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(roofVertices), roofVertices, GL_STATIC_DRAW);
+
+    // Atrybuty geometrii (takie same jak wyżej)
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) 0);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) (3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) (6 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+
+    // Atrybuty instancji (takie same jak dla ścian)
+    glBindBuffer(GL_ARRAY_BUFFER, roofInstanceVBO);
+
+    vec4Size = sizeof(glm::vec4);
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 4 * vec4Size, (void *) 0);
+    glVertexAttribDivisor(3, 1);
+
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, 4 * vec4Size, (void *) (vec4Size));
+    glVertexAttribDivisor(4, 1);
+
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE, 4 * vec4Size, (void *) (2 * vec4Size));
+    glVertexAttribDivisor(5, 1);
+
+    glEnableVertexAttribArray(6);
+    glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, 4 * vec4Size, (void *) (3 * vec4Size));
+    glVertexAttribDivisor(6, 1);
+
+    // --- VAO ŚWIATŁA (Wizualizacja) ---
+    glGenVertexArrays(1, &lightSourceVAO);
+    glBindVertexArray(lightSourceVAO);
+
+    glBindBuffer(GL_ARRAY_BUFFER, wallsVBO); // Używamy tej samej kostki co domki
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) 0);
+    glEnableVertexAttribArray(0);
+
+    glBindVertexArray(0);
+
+    // --- VAO PODŁOGI ---
+    glGenVertexArrays(1, &floorVAO);
+    glGenBuffers(1, &floorVBO);
+
+    glBindVertexArray(floorVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, floorVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(floorVertices), floorVertices, GL_STATIC_DRAW);
+
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) 0);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) (3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) (6 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+
+    glBindVertexArray(0);
+
+    // Konfiguracja jednostek tekstur w shaderze
+    objectShader->use();
+    objectShader->setInt("material.diffuse", 0);
+    objectShader->setInt("material.specular", 1);
+
+    // Callbacki
+    glfwSetCursorPosCallback(window, mouse_callback);
+    glfwSetScrollCallback(window, scroll_callback);
+    glfwSetKeyCallback(window, key_callback);
+
+    spdlog::info("Utworzono {} domków (siatka {}x{})", amountOfHouses, gridSizeX, gridSizeZ);
+
+    // --- INICJALNY UPDATE MACIERZY ---
+    // Robimy to raz na starcie, żeby nie obciążać CPU w pętli renderowania
+    root->updateGlobal();
+
+    for (int i = 0; i < amountOfHouses; i++) {
+        modelMatrices[i] = domkiNodes[i]->globalTransform;
+        roofMatrices[i]  = dachNodes[i]->globalTransform;
+    }
+
+    // Wysyłamy dane do GPU
+    glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, amountOfHouses * sizeof(glm::mat4), modelMatrices.data());
+
+    glBindBuffer(GL_ARRAY_BUFFER, roofInstanceVBO);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, amountOfHouses * sizeof(glm::mat4), roofMatrices.data());
+
     return true;
 }
 
-void init_imgui()
-{
-    // Setup Dear ImGui binding
+
+//===================gui functions===================
+void init_imgui() {
+    // Inicjalizacja ImGui
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO(); (void)io;
-    //io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;  // Enable Keyboard Controls
-    //io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;   // Enable Gamepad Controls
+    ImGuiIO &io = ImGui::GetIO();
+    (void) io;
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
 
-    // Setup style
     ImGui::StyleColorsDark();
-    //ImGui::StyleColorsClassic();
-
-    // Load Fonts
-    // - If no fonts are loaded, dear imgui will use the default font. You can also load multiple fonts and use ImGui::PushFont()/PopFont() to select them.
-    // - AddFontFromFileTTF() will return the ImFont* so you can store it if you need to select the font among multiple.
-    // - If the file cannot be loaded, the function will return NULL. Please handle those errors in your application (e.g. use an assertion, or display an error and quit).
-    // - The fonts will be rasterized at a given size (w/ oversampling) and stored into a texture when calling ImFontAtlas::Build()/GetTexDataAsXXXX(), which ImGui_ImplXXXX_NewFrame below will call.
-    // - Read 'misc/fonts/README.txt' for more instructions and details.
-    // - Remember that in C/C++ if you want to include a backslash \ in a string literal you need to write a double backslash \\ !
-    //io.Fonts->AddFontDefault();
-    //io.Fonts->AddFontFromFileTTF("../../misc/fonts/Roboto-Medium.ttf", 16.0f);
-    //io.Fonts->AddFontFromFileTTF("../../misc/fonts/Cousine-Regular.ttf", 15.0f);
-    //io.Fonts->AddFontFromFileTTF("../../misc/fonts/DroidSans.ttf", 16.0f);
-    //io.Fonts->AddFontFromFileTTF("../../misc/fonts/ProggyTiny.ttf", 10.0f);
-    //ImFont* font = io.Fonts->AddFontFromFileTTF("c:\\Windows\\Fonts\\ArialUni.ttf", 18.0f, NULL, io.Fonts->GetGlyphRangesJapanese());
-    //IM_ASSERT(font != NULL);
 }
 
-void input()
-{
-    // I/O ops go here
-}
-
-void update()
-{
-    // Update game objects' state here
-}
-
-void render()
-{
-    // OpenGL Rendering code goes here
-}
-
-void imgui_begin()
-{
-    // Start the Dear ImGui frame
+void imgui_begin() {
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
 }
 
-void imgui_render()
-{
-    /// Add new ImGui controls here
-    // 1. Show the big demo window (Most of the sample code is in ImGui::ShowDemoWindow()! You can browse its code to learn more about Dear ImGui!).
-    if (show_demo_window)
-        ImGui::ShowDemoWindow(&show_demo_window);
-
-    // 2. Show a simple window that we create ourselves. We use a Begin/End pair to created a named window.
+void imgui_render() {
+    // Panel kontrolny aplikacji
     {
         static float f = 0.0f;
         static int counter = 0;
 
-        ImGui::Begin("Hello, world!");                          // Create a window called "Hello, world!" and append into it.
+        ImGui::Begin("Panel Kontrolny", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+        ImGui::ColorEdit3("Kolor tła", (float *) &clear_color);
+        ImGui::Separator();
 
-        ImGui::Text("This is some useful text.");               // Display some text (you can use a format strings too)
-        ImGui::Checkbox("Demo Window", &show_demo_window);      // Edit bools storing our window open/close state
-        ImGui::Checkbox("Another Window", &show_another_window);
+        // Info o trybie sterowania
+        if (guiMode) {
+            ImGui::TextColored(ImVec4(0.0f, 1.0f, 0.0f, 1.0f), "TRYB: GUI (Myszka odblokowana)");
+            ImGui::Text("Wcisnij 'Q' aby wrocic do kamery");
+        } else {
+            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "TRYB: KAMERA (Sterowanie WSAD)");
+            ImGui::Text("Wcisnij 'Q' aby zmienic ustawienia");
+        }
 
-        ImGui::SliderFloat("float", &f, 0.0f, 1.0f);            // Edit 1 float using a slider from 0.0f to 1.0f
-        ImGui::ColorEdit3("clear color", (float*)&clear_color); // Edit 3 floats representing a color
+        ImGui::Separator();
+        ImGui::Text("Oswietlenie:");
 
-        if (ImGui::Button("Button"))                            // Buttons return true when clicked (most widgets return true when edited/activated)
-            counter++;
+        // Sterowanie Słońcem
+        if (ImGui::CollapsingHeader("Swiatlo Kierunkowe")) {
+            ImGui::Checkbox("Wlacz##Dir", &dirLightOn);
+            ImGui::ColorEdit3("Kolor##Dir", (float *) &dirLightColor);
+            ImGui::SliderFloat3("Kierunek##Dir", (float *) &dirLightDirection, -1.0f, 1.0f);
+        }
+
+        // Sterowanie Latającą Kulką
+        if (ImGui::CollapsingHeader("Swiatlo Punktowe (Latajace)")) {
+            ImGui::Checkbox("Wlacz swiatlo", &pointLightOn);
+            ImGui::Checkbox("Animuj ruch", &pointLightAnimate);
+            ImGui::ColorEdit3("Kolor##Point", (float *) &pointLightColor);
+
+            // Jeśli animacja wyłączona, pozwalamy na ręczne przesuwanie
+            if (!pointLightAnimate) {
+                if (ImGui::SliderFloat3("Pozycja", (float*)&pointLightNode->Position.x, -20.0f, 20.0f)) {
+                    pointLightNode->updateLocalTransform();
+                }
+            }
+        }
+
+        // Sterowanie Reflektorami
+        if (ImGui::CollapsingHeader("Reflektory")) {
+            for (int i = 0; i < 2; i++) {
+                ImGui::PushID(i);
+                ImGui::Text("Reflektor %d", i + 1);
+                ImGui::Checkbox("Wlacz", &spotLights[i].isOn);
+                ImGui::ColorEdit3("Kolor", (float *) &spotLights[i].color);
+
+                // Ważne: Aktualizacja pozycji w grafie sceny przy zmianie suwaka
+                if (ImGui::SliderFloat3("Pozycja", (float *) &spotLights[i].position, -20.0f, 20.0f)) {
+                    spotLightNodes[i]->Position = spotLights[i].position;
+                    spotLightNodes[i]->updateLocalTransform();
+                }
+
+                ImGui::SliderFloat3("Kierunek", (float *) &spotLights[i].direction, -1.0f, 1.0f);
+                ImGui::Separator();
+                ImGui::PopID();
+            }
+        }
+
+        ImGui::Separator();
+        ImGui::Text("Edycja Grafu Sceny");
+
+        // Obliczamy indeks domku na środku mapy
+        static int selectedIndex = (gridSizeZ / 2) * gridSizeX + (gridSizeX / 2);
+
+        if (ImGui::Button("<")) selectedIndex--;
         ImGui::SameLine();
-        ImGui::Text("counter = %d", counter);
+        if (ImGui::Button(">")) selectedIndex++;
+        ImGui::SameLine();
+        ImGui::InputInt("Indeks Domku", &selectedIndex);
 
-        ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
+        if (selectedIndex < 0) selectedIndex = 0;
+        if (selectedIndex >= amountOfHouses) selectedIndex = amountOfHouses - 1;
+
+        if (amountOfHouses > 0) {
+            SceneNode* selectedDomek = domkiNodes[selectedIndex];
+            SceneNode* selectedDach  = dachNodes[selectedIndex];
+
+            ImGui::Text("Edycja Domku nr: %d", selectedIndex);
+
+            // --- 1. EDYCJA DOMKU (RODZIC) ---
+            ImGui::PushID("DomekGUI");
+            ImGui::TextColored(ImVec4(1, 1, 0, 1), "DOMEK (Sciany + Dach)");
+
+            bool updateDomek = false;
+            // Edytujemy pozycję/rotację/skalę wybranego węzła
+            if (ImGui::DragFloat3("Pozycja", &selectedDomek->Position.x, 0.1f)) updateDomek = true;
+            if (ImGui::DragFloat3("Rotacja", &selectedDomek->Rotation.x, 1.0f)) updateDomek = true;
+            if (ImGui::DragFloat3("Skala",   &selectedDomek->Scale.x,    0.05f)) updateDomek = true;
+
+            if (updateDomek) {
+                // A. Przeliczamy hierarchię w grafie
+                selectedDomek->updateLocalTransform();
+                selectedDomek->updateGlobal();
+                selectedDach->updateGlobal(); // Dach też się zmienił, bo jest dzieckiem
+
+                // B. Wysyłamy do GPU tylko ten jeden zmieniony domek (Optymalizacja)
+                GLintptr offset = selectedIndex * sizeof(glm::mat4);
+                GLsizeiptr size = sizeof(glm::mat4);
+
+                glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
+                glBufferSubData(GL_ARRAY_BUFFER, offset, size, glm::value_ptr(selectedDomek->globalTransform));
+
+                glBindBuffer(GL_ARRAY_BUFFER, roofInstanceVBO);
+                glBufferSubData(GL_ARRAY_BUFFER, offset, size, glm::value_ptr(selectedDach->globalTransform));
+            }
+            ImGui::PopID();
+
+            ImGui::Separator();
+
+            // --- 2. EDYCJA DACHU (DZIECKO) ---
+            ImGui::PushID("DachGUI");
+            ImGui::TextColored(ImVec4(0, 1, 1, 1), "DACH (Tylko dach)");
+
+            bool updateDach = false;
+            if (ImGui::DragFloat3("Pozycja", &selectedDach->Position.x, 0.05f)) updateDach = true;
+            if (ImGui::DragFloat3("Rotacja", &selectedDach->Rotation.x, 1.0f)) updateDach = true;
+            if (ImGui::DragFloat3("Skala",   &selectedDach->Scale.x,    0.05f)) updateDach = true;
+
+            if (updateDach) {
+                selectedDach->updateLocalTransform();
+                selectedDach->updateGlobal();
+
+                GLintptr offset = selectedIndex * sizeof(glm::mat4);
+                GLsizeiptr size = sizeof(glm::mat4);
+
+                glBindBuffer(GL_ARRAY_BUFFER, roofInstanceVBO);
+                glBufferSubData(GL_ARRAY_BUFFER, offset, size, glm::value_ptr(selectedDach->globalTransform));
+            }
+            ImGui::PopID();
+        }
+
+        ImGui::Separator();
+        ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate,
+                    ImGui::GetIO().Framerate);
+
         ImGui::End();
     }
 
-    // 3. Show another simple window.
-    if (show_another_window)
-    {
-        ImGui::Begin("Another Window", &show_another_window);   // Pass a pointer to our bool variable (the window will have a closing button that will clear the bool when clicked)
-        ImGui::Text("Hello from another window!");
-        if (ImGui::Button("Close Me"))
-            show_another_window = false;
-        ImGui::End();
-    }
 }
 
-void imgui_end()
-{
+
+void imgui_end() {
     ImGui::Render();
     int display_w, display_h;
     glfwMakeContextCurrent(window);
     glfwGetFramebufferSize(window, &display_w, &display_h);
 
-    glViewport(0, 0, display_w, display_h);
-    glClearColor(clear_color.x, clear_color.y, clear_color.z, clear_color.w);
-    glClear(GL_COLOR_BUFFER_BIT);
-
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
 
-void end_frame()
-{
-    // Poll and handle events (inputs, window resize, etc.)
-    // You can read the io.WantCaptureMouse, io.WantCaptureKeyboard flags to tell if dear imgui wants to use your inputs.
-    // - When io.WantCaptureMouse is true, do not dispatch mouse input data to your main application.
-    // - When io.WantCaptureKeyboard is true, do not dispatch keyboard input data to your main application.
-    // Generally you may always pass all inputs to dear imgui, and hide them from your application based on those two flags.
+
+//===================movement===================
+void mouse_callback(GLFWwindow *window, double xpos, double ypos) {
+    if (guiMode) return; // Jeśli GUI otwarte, nie ruszamy kamerą
+
+    if (firstMouse) {
+        lastX = xpos;
+        lastY = ypos;
+        firstMouse = false;
+    }
+
+    float xoffset = xpos - lastX;
+    float yoffset = lastY - ypos;
+    lastX = xpos;
+    lastY = ypos;
+
+    camera.ProcessMouseMovement(xoffset, yoffset);
+}
+
+void scroll_callback(GLFWwindow *window, double xoffset, double yoffset) {
+    ImGuiIO &io = ImGui::GetIO();
+    if (guiMode || io.WantCaptureMouse) return;
+
+    camera.ProcessMouseScroll(yoffset);
+}
+
+void key_callback(GLFWwindow *window, int key, int scancode, int action, int mods) {
+    // Przełączanie trybu Q (Kamera <-> GUI)
+    if (key == GLFW_KEY_Q && action == GLFW_PRESS) {
+        guiMode = !guiMode;
+
+        if (guiMode) {
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL); // Pokaż kursor
+        } else {
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED); // Ukryj kursor
+            firstMouse = true;
+        }
+        return;
+    }
+
+    ImGuiIO &io = ImGui::GetIO();
+    if (io.WantCaptureKeyboard)
+        return;
+}
+
+void end_frame() {
     glfwPollEvents();
     glfwMakeContextCurrent(window);
     glfwSwapBuffers(window);
 }
-

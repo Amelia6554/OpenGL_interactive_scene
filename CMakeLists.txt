@@ -19,3 +19,5 @@ add_subdirectory(thirdparty)
 
 # ---- Main project's files ----
 add_subdirectory(src)
+
+target_compile_definitions(OpenGLGP PRIVATE "PROJECT_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")

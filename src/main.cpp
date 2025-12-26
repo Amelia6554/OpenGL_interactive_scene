@@ -57,6 +57,7 @@ void key_callback(GLFWwindow *window, int key, int scancode, int action, int mod
 
 //deltaTime
 void calculateDeltaTime();
+void buildTank();
 
 //===================Consts===================
 constexpr int32_t WINDOW_WIDTH = 1920;
@@ -73,8 +74,8 @@ ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
 
 //===================Settings===================
 // Rozmiar siatki domków
-const int gridSizeX = 200;
-const int gridSizeZ = 200;
+const int gridSizeX = 10;
+const int gridSizeZ = 10;
 float spacing = 10.0f; // Odstępy między domkami
 
 //===================OpenGL===================
@@ -99,6 +100,7 @@ unsigned int lightSourceVAO;     // Kostka (wizualizacja światła)
 unsigned int roofVAO, roofVBO;   // Piramida (dach)
 unsigned int floorVAO, floorVBO; // Płaszczyzna (podłoga)
 unsigned int skyboxVAO, skyboxVBO; //Kostka (Skybox)
+unsigned int tankVAO;
 
 
 // --- INSTANCJONOWANIE (Optymalizacja) ---
@@ -126,6 +128,7 @@ std::vector<SceneNode *> dachNodes;
 unsigned int diffuseMapWalls;
 unsigned int diffuseMapRoof;
 unsigned int diffuseMapFloor;
+unsigned int diffuseMapTank;
 unsigned int specularMapWalls;
 unsigned int specularMapRoof;
 unsigned int specularMapFloor;
@@ -171,6 +174,12 @@ SpotLightSettings spotLights[2] = {
                 true
         }
 };
+
+// --- CZOŁG (Scene Graph) ---
+SceneNode *tankBaseNode = nullptr;   // Korpus (Rodzic)
+SceneNode *tankTurretNode = nullptr; // Wieżyczka (Dziecko korpusu)
+SceneNode *tankBarrelNode = nullptr; // Lufa (Dziecko wieżyczki)
+std::vector<SceneNode*> tankWheels;  // Koła (Dzieci korpusu)
 
 //===================main loop===================
 int main(int, char **) {
@@ -328,6 +337,50 @@ void render() {
     objectShader->setMat4("projection", projection);
     objectShader->setMat4("view", view);
 
+
+    // ==============================================
+    // === RYSOWANIE CZOŁGU ===
+    // ==============================================
+
+    // !!! TUTAJ BYŁ BRAKUJĄCY ELEMENT !!!
+    objectShader->use();
+    // Musimy ponownie aktywować główny shader, bo przed chwilą aktywny był Skybox!
+
+    // Opcjonalnie: Ponieważ zmieniliśmy shader, warto upewnić się,
+    // że macierze View/Projection są aktualne (choć zazwyczaj pamięta stan):
+    objectShader->setMat4("projection", projection);
+    objectShader->setMat4("view", view);
+
+    // Wyłączamy instancjonowanie, bo czołg to pojedyncze obiekty
+    objectShader->setBool("isInstanced", false);
+
+    glBindVertexArray(tankVAO);
+    // Możesz tu podpiąć inną teksturę dla czołgu, jeśli załadujesz np. "metal.jpg"
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, diffuseMapTank); // Na razie tekstura kontenera
+
+    if (tankBaseNode) {
+        // 1. Rysuj Korpus
+        objectShader->setMat4("model", tankBaseNode->globalTransform);
+        glDrawArrays(GL_TRIANGLES, 0, 36);
+
+        // 2. Rysuj Wieżyczkę
+        objectShader->setMat4("model", tankTurretNode->globalTransform);
+        glDrawArrays(GL_TRIANGLES, 0, 36);
+
+        // 3. Rysuj Lufę
+        objectShader->setMat4("model", tankBarrelNode->globalTransform);
+        glDrawArrays(GL_TRIANGLES, 0, 36);
+
+        glBindTexture(GL_TEXTURE_2D, diffuseMapWalls);
+
+        // 4. Rysuj Koła
+        for (auto wheel : tankWheels) {
+            objectShader->setMat4("model", wheel->globalTransform);
+            glDrawArrays(GL_TRIANGLES, 0, 36);
+        }
+    }
+
     // ==============================================
     // === RYSOWANIE PODŁOGI ===
     // ==============================================
@@ -410,6 +463,10 @@ void render() {
     glBindVertexArray(0);
     glDepthFunc(GL_LESS); // set depth function back to default
 
+
+
+
+
 }
 
 
@@ -488,6 +545,53 @@ unsigned int loadCubemap(std::vector<std::string> faces)
     glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
 
     return textureID;
+}
+
+void buildTank() {
+    // 1. KORPUS (Rodzic całego czołgu)
+    tankBaseNode = new SceneNode("Tank_Base");
+    tankBaseNode->Position = glm::vec3(0.0f, 0.5f, 0.0f); // Startowa pozycja czołgu
+    tankBaseNode->Scale = glm::vec3(2.5f, 1.0f, 4.0f);    // Spłaszczony prostopadłościan
+    root->addChild(tankBaseNode); // Podpinamy czołg do świata
+
+    // 2. WIEŻYCZKA (Dziecko korpusu)
+    tankTurretNode = new SceneNode("Tank_Turret");
+    tankTurretNode->Position = glm::vec3(0.0f, 0.5f, 0.0f); // Położona na górze korpusu (względem rodzica!)
+    tankTurretNode->Scale = glm::vec3(0.6f, 0.6f, 0.6f);    // Mniejsza od korpusu (skala jest mnożona przez rodzica!)
+    // UWAGA: Skala w SceneNode dziedziczy. Jeśli Korpus ma skalę 4.0 w osi Z,
+    // to dziecko ze skalą 1.0 też będzie rozciągnięte.
+    // Żeby wieżyczka była "kształtna", trzeba skorygować skalę odwrotnie do rodzica
+    // LUB (łatwiej) zbudować hierarchię tak, by geometria była dzieckiem węzła transformacji.
+    // Ale w tej prostej wersji po prostu dobierzemy liczby "na oko".
+
+    // Resetujemy skalę dziedziczoną (hack dla prostoty, żeby wieża nie była płaska jak korpus)
+    // W idealnym grafie sceny geometria jest oddzielona od węzłów logicznych, ale tu robimy szybko.
+    // Ustawmy pozycję wyżej.
+    tankBaseNode->addChild(tankTurretNode);
+
+    // 3. LUFA (Dziecko wieżyczki)
+    tankBarrelNode = new SceneNode("Tank_Barrel");
+    tankBarrelNode->Position = glm::vec3(0.0f, 0.0f, 0.5f); // Z przodu wieżyczki
+    tankBarrelNode->Scale = glm::vec3(0.2f, 0.2f, 2.0f);    // Długa i cienka
+    tankTurretNode->addChild(tankBarrelNode);
+
+    // 4. KOŁA (Dzieci korpusu) - zrobimy 6 kół (po 3 na stronę)
+    for (int i = 0; i < 6; i++) {
+        SceneNode* wheel = new SceneNode("Wheel_" + std::to_string(i));
+        float zPos = -0.3f + (i % 3) * 0.3f; // Rozstawienie wzdłuż
+        float xPos = (i < 3) ? 0.55f : -0.55f; // Prawa lub lewa strona
+
+        wheel->Position = glm::vec3(xPos, -0.2f, zPos);
+        wheel->Scale = glm::vec3(0.2f, 0.4f, 0.2f);
+        tankBaseNode->addChild(wheel);
+        tankWheels.push_back(wheel);
+    }
+
+    // Aktualizujemy transformacje lokalne
+    tankBaseNode->updateLocalTransform();
+    tankTurretNode->updateLocalTransform();
+    tankBarrelNode->updateLocalTransform();
+    for(auto w : tankWheels) w->updateLocalTransform();
 }
 
 
@@ -634,6 +738,9 @@ bool init() {
     specularMapWalls = loadTexture((rootPath + "/res/textures/container2_specular.png").c_str());
     specularMapRoof = loadTexture((rootPath + "/res/textures/blue_wooden_roof_specular.png").c_str());
     specularMapFloor = loadTexture((rootPath + "/res/textures/Poliigon_GrassPatchyGround_specular.jpg").c_str());
+
+    //czołg
+    diffuseMapTank = loadTexture((rootPath + "/res/textures/tankTexture.jpg").c_str());
 
     // ==============================================
     // === GENEROWANIE GRAFU SCENY I POZYCJI ===
@@ -942,7 +1049,6 @@ bool init() {
             -1.0f, -1.0f,  1.0f,
             1.0f, -1.0f,  1.0f
     };
-    skyboxVAO, skyboxVBO;
     glGenVertexArrays(1, &skyboxVAO);
     glGenBuffers(1, &skyboxVBO);
     glBindVertexArray(skyboxVAO);
@@ -964,6 +1070,25 @@ bool init() {
 
     skyBoxShader->use();
     skyBoxShader->setInt("skybox", 0);
+
+
+    glGenVertexArrays(1, &tankVAO);
+    glBindVertexArray(tankVAO);
+
+    glBindBuffer(GL_ARRAY_BUFFER, wallsVBO); // Używamy tej samej geometrii co domki!
+
+    // Konfigurujemy TYLKO atrybuty wierzchołka (0, 1, 2), BEZ macierzy (3, 4, 5, 6)
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) 0);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) (3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) (6 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+
+    glBindVertexArray(0);
+
+    //czołg
+    buildTank();
 
 
     // Wysyłamy dane do GPU
@@ -1131,6 +1256,32 @@ void imgui_render() {
                 glBufferSubData(GL_ARRAY_BUFFER, offset, size, glm::value_ptr(selectedDach->globalTransform));
             }
             ImGui::PopID();
+        }
+
+
+        ImGui::Separator();
+        if (ImGui::CollapsingHeader("STEROWANIE CZOŁGIEM")) {
+            if (tankBaseNode) {
+                // Jazda czołgiem (całość)
+                if (ImGui::SliderFloat3("Pozycja Czołgu", &tankBaseNode->Position.x, -50.0f, 50.0f)) {
+                    tankBaseNode->updateLocalTransform();
+                }
+                if (ImGui::SliderFloat("Obrót Czołgu", &tankBaseNode->Rotation.y, 0.0f, 360.0f)) {
+                    tankBaseNode->updateLocalTransform();
+                }
+
+                ImGui::Separator();
+
+                // Obrót wieżyczki (Niezależny!)
+                if (ImGui::SliderFloat("Obrót Wieży", &tankTurretNode->Rotation.y, -180.0f, 180.0f)) {
+                    tankTurretNode->updateLocalTransform();
+                }
+
+                // Podnoszenie lufy
+                if (ImGui::SliderFloat("Kąt Lufy", &tankBarrelNode->Rotation.x, -45.0f, 0.0f)) {
+                    tankBarrelNode->updateLocalTransform();
+                }
+            }
         }
 
         ImGui::Separator();

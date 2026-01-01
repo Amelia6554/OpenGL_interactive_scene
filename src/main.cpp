@@ -41,22 +41,33 @@ static void glfw_error_callback(int error, const char *description) {
 }
 
 bool init();
+
 void init_imgui();
+
 void input();
+
 void update();
+
 void render();
+
 void imgui_begin();
+
 void imgui_render();
+
 void imgui_end();
+
 void end_frame();
 
 //movement
 void mouse_callback(GLFWwindow *window, double xpos, double ypos);
+
 void scroll_callback(GLFWwindow *window, double xoffset, double yoffset);
+
 void key_callback(GLFWwindow *window, int key, int scancode, int action, int mods);
 
 //deltaTime
 void calculateDeltaTime();
+
 void buildTank();
 
 //===================Consts===================
@@ -78,6 +89,21 @@ const int gridSizeX = 10;
 const int gridSizeZ = 10;
 float spacing = 10.0f; // Odstępy między domkami
 
+// Ustawienia Czołgu
+float tankSpeed = 0.0f;
+float tankRotationSpeed = 0.0f;
+const float TANK_MAX_SPEED = 15.0f;
+const float TANK_ROT_SPEED = 60.0f;
+float turretYaw = 0.0f;   // obrót wieżyczki lewo–prawo
+float barrelPitch = 0.0f;   // podniesienie lufy góra–dół
+
+float mouseSensitivity = 0.05f;
+
+// Ograniczenia lufy
+float minPitch = -10.0f;
+float maxPitch = 10.0f;
+
+
 //===================OpenGL===================
 //camera
 Camera camera(glm::vec3(0.0f, 0.0f, 10.0f)); // Startowa pozycja kamery
@@ -86,7 +112,10 @@ float lastX = WINDOW_WIDTH / 2.0f;
 float lastY = WINDOW_HEIGHT / 2.0f;
 
 //modes
-bool guiMode = true; // Czy kursor jest widoczny (tryb GUI) czy sterujemy kamerą
+enum AppMode {
+    GUI, FREE_CAMERA, TANK_CONTROL
+};
+AppMode currentMode = GUI;
 bool pointLightAnimate = true; // Checkbox: czy animować latające światło
 
 //obiekty sceny - Shadery
@@ -179,7 +208,7 @@ SpotLightSettings spotLights[2] = {
 SceneNode *tankBaseNode = nullptr;   // Korpus (Rodzic)
 SceneNode *tankTurretNode = nullptr; // Wieżyczka (Dziecko korpusu)
 SceneNode *tankBarrelNode = nullptr; // Lufa (Dziecko wieżyczki)
-std::vector<SceneNode*> tankWheels;  // Koła (Dzieci korpusu)
+std::vector<SceneNode *> tankWheels;  // Koła (Dzieci korpusu)
 
 //===================main loop===================
 int main(int, char **) {
@@ -228,26 +257,33 @@ int main(int, char **) {
 //===================Functions form loop===================
 
 void input() {
-    // Jeśli jesteśmy w trybie GUI (kursor widoczny), nie ruszamy kamerą
-    if (guiMode) {
-        return;
+    if (currentMode == GUI) return;
+
+    if (currentMode == FREE_CAMERA) {
+        // Standardowa eksploracja sceny
+        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) camera.ProcessKeyboard(FORWARD, deltaTime);
+        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) camera.ProcessKeyboard(BACKWARD, deltaTime);
+        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) camera.ProcessKeyboard(LEFT, deltaTime);
+        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) camera.ProcessKeyboard(RIGHT, deltaTime);
+
+
+        // Ruch góra/dół
+        if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) camera.ProcessKeyboard(UP, deltaTime); // Spacja - Góra
+        if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
+            camera.ProcessKeyboard(DOWN, deltaTime); // Lewy Shift - Dół
+
+
+
+    } else if (currentMode == TANK_CONTROL) {
+        // Sterowanie czołgiem tymi samymi klawiszami
+        tankSpeed = 0.0f;
+        tankRotationSpeed = 0.0f;
+
+        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) tankSpeed = TANK_MAX_SPEED;
+        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) tankSpeed = -TANK_MAX_SPEED;
+        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) tankRotationSpeed = TANK_ROT_SPEED;
+        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) tankRotationSpeed = -TANK_ROT_SPEED;
     }
-
-    // Standardowe sterowanie WSAD
-    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
-        camera.ProcessKeyboard(FORWARD, deltaTime);
-    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
-        camera.ProcessKeyboard(BACKWARD, deltaTime);
-    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
-        camera.ProcessKeyboard(LEFT, deltaTime);
-    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
-        camera.ProcessKeyboard(RIGHT, deltaTime);
-
-    // Ruch góra/dół
-    if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
-        camera.ProcessKeyboard(UP, deltaTime); // Spacja - Góra
-    if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
-        camera.ProcessKeyboard(DOWN, deltaTime); // Lewy Shift - Dół
 }
 
 void update() {
@@ -269,8 +305,93 @@ void update() {
         sunNode->updateLocalTransform();
     }
 
+
+    if (currentMode == TANK_CONTROL && tankBaseNode) {
+        // =========================
+        // 1. RUCH I OBRÓT CZOŁGU
+        // =========================
+        tankBaseNode->Rotation.y += tankRotationSpeed * deltaTime;
+
+        float angleRad = glm::radians(tankBaseNode->Rotation.y);
+
+        tankBaseNode->Position.x += tankSpeed * sin(angleRad) * deltaTime;
+        tankBaseNode->Position.z += tankSpeed * cos(angleRad) * deltaTime;
+
+        // Animacja kół
+        if (std::abs(tankSpeed) > 0.1f || std::abs(tankRotationSpeed) > 0.1f) {
+            for (auto wheel: tankWheels) {
+                wheel->Rotation.x += 300.0f * deltaTime;
+                wheel->updateLocalTransform();
+            }
+        }
+
+        tankBaseNode->updateLocalTransform();
+
+        // =========================
+        // 2. SZTYWNA KAMERA FOLLOW
+        // =========================
+
+        tankTurretNode->Rotation.y = turretYaw;
+         // Dodaj to PRZED ustawieniem Rotation.x
+        tankBarrelNode->Rotation.x = barrelPitch;  // barrelPitch to wartość którą kontrolujesz
+
+        tankTurretNode->updateLocalTransform();
+        tankBarrelNode->updateLocalTransform();
+
+        // Wektor kierunku wieżyczki (nie korpusu!)
+        float turretYawRad = glm::radians(tankBaseNode->Rotation.y + tankTurretNode->Rotation.y);
+        glm::vec3 turretBack(
+                -sin(turretYawRad),  // minus = do tyłu
+                0.0f,
+                -cos(turretYawRad)
+        );
+
+        float distance = 20.0f;  // bliżej
+        float height = 2.0f;    // wyżej
+
+// Pozycja wieżyczki w świecie (korpus + offset wysokości wieżyczki)
+        glm::vec3 turretWorldPos = tankBaseNode->Position + glm::vec3(0.0f, 1.5f, 0.0f);
+// ^ dostosuj 1.5f do wysokości twojej wieżyczki
+
+// Kamera zawsze za wieżyczką (nie za korpusem!)
+        camera.Position = turretWorldPos + turretBack * distance + glm::vec3(0.0f, height, 0.0f);
+
+// Pitch lufy
+        float pitchRad = glm::radians(tankBarrelNode->Rotation.x);
+
+// Wektor kierunku strzału lufy w świecie
+        glm::vec3 barrelForward(
+                sin(turretYawRad) * cos(pitchRad), // X
+                sin(pitchRad),                     // Y
+                cos(turretYawRad) * cos(pitchRad)  // Z
+        );
+
+// Pozycja wylotu lufy w świecie
+        glm::vec3 barrelWorldPos = turretWorldPos + barrelForward * 2.0f;
+// ^ 2.0f = długość lufy, dostosuj do modelu
+
+        glm::vec3 lookTarget = barrelWorldPos + barrelForward * 50.0f;
+        //glm::vec3 desiredFront = glm::normalize(lookTarget - camera.Position);
+        //camera.Front = glm::normalize(glm::mix(camera.Front, desiredFront, 0.15f));
+        camera.Front = glm::normalize(lookTarget - camera.Position);
+        //camera.Front = glm::normalize(glm::mix(camera.Front, lookTarget, 0.15f));
+        camera.Right = glm::normalize(glm::cross(camera.Front, glm::vec3(0.0f, 1.0f, 0.0f)));
+        camera.Up = glm::normalize(glm::cross(camera.Right, camera.Front));
+
+//// Wieżyczka obraca się tylko wokół osi Y (lokalnie!)
+//        tankTurretNode->Rotation.y = turretYaw;
+//
+//// Lufa podnosi się tylko wokół osi X (lokalnie!)
+//        tankBarrelNode->Rotation.x = barrelPitch;
+//
+//        tankTurretNode->updateLocalTransform();
+//        tankBarrelNode->updateLocalTransform();
+    }
+
+
     // Aktualizujemy CAŁY GRAF SCENY
     if (root) root->updateGlobal();
+
 }
 
 void render() {
@@ -375,7 +496,7 @@ void render() {
         glBindTexture(GL_TEXTURE_2D, diffuseMapWalls);
 
         // 4. Rysuj Koła
-        for (auto wheel : tankWheels) {
+        for (auto wheel: tankWheels) {
             objectShader->setMat4("model", wheel->globalTransform);
             glDrawArrays(GL_TRIANGLES, 0, 36);
         }
@@ -450,7 +571,8 @@ void render() {
 
     //skyBox
     // draw skybox as last
-    glDepthFunc(GL_LEQUAL);  // change depth function so depth test passes when values are equal to depth buffer's content
+    glDepthFunc(
+            GL_LEQUAL);  // change depth function so depth test passes when values are equal to depth buffer's content
     skyBoxShader->use();
     view = glm::mat4(glm::mat3(camera.GetViewMatrix())); // remove translation from the view matrix
     skyBoxShader->setMat4("view", view);
@@ -517,23 +639,19 @@ void calculateDeltaTime() {
 // +Z (front)
 // -Z (back)
 // -------------------------------------------------------
-unsigned int loadCubemap(std::vector<std::string> faces)
-{
+unsigned int loadCubemap(std::vector<std::string> faces) {
     unsigned int textureID;
     glGenTextures(1, &textureID);
     glBindTexture(GL_TEXTURE_CUBE_MAP, textureID);
 
     int width, height, nrChannels;
-    for (unsigned int i = 0; i < faces.size(); i++)
-    {
+    for (unsigned int i = 0; i < faces.size(); i++) {
         unsigned char *data = stbi_load(faces[i].c_str(), &width, &height, &nrChannels, 0);
-        if (data)
-        {
-            glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, data);
+        if (data) {
+            glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE,
+                         data);
             stbi_image_free(data);
-        }
-        else
-        {
+        } else {
             std::cout << "Cubemap texture failed to load at path: " << faces[i] << std::endl;
             stbi_image_free(data);
         }
@@ -577,7 +695,7 @@ void buildTank() {
 
     // 4. KOŁA (Dzieci korpusu) - zrobimy 6 kół (po 3 na stronę)
     for (int i = 0; i < 6; i++) {
-        SceneNode* wheel = new SceneNode("Wheel_" + std::to_string(i));
+        SceneNode *wheel = new SceneNode("Wheel_" + std::to_string(i));
         float zPos = -0.3f + (i % 3) * 0.3f; // Rozstawienie wzdłuż
         float xPos = (i < 3) ? 0.55f : -0.55f; // Prawa lub lewa strona
 
@@ -591,7 +709,7 @@ void buildTank() {
     tankBaseNode->updateLocalTransform();
     tankTurretNode->updateLocalTransform();
     tankBarrelNode->updateLocalTransform();
-    for(auto w : tankWheels) w->updateLocalTransform();
+    for (auto w: tankWheels) w->updateLocalTransform();
 }
 
 
@@ -657,76 +775,76 @@ bool init() {
             // Pozycje            // Normalne         // UV
 
             // TYŁ (Back face)
-            -0.5f, -0.5f, -0.5f,  0.0f,  0.0f, -1.0f,  0.0f, 0.0f,
-            0.5f,  0.5f, -0.5f,  0.0f,  0.0f, -1.0f,  1.0f, 1.0f,
-            0.5f, -0.5f, -0.5f,  0.0f,  0.0f, -1.0f,  0.0f, 1.0f,
-            0.5f,  0.5f, -0.5f,  0.0f,  0.0f, -1.0f,  1.0f, 1.0f,
-            -0.5f, -0.5f, -0.5f,  0.0f,  0.0f, -1.0f,  0.0f, 0.0f,
-            -0.5f,  0.5f, -0.5f,  0.0f,  0.0f, -1.0f,  1.0f, 0.0f,
+            -0.5f, -0.5f, -0.5f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f,
+            0.5f, 0.5f, -0.5f, 0.0f, 0.0f, -1.0f, 1.0f, 1.0f,
+            0.5f, -0.5f, -0.5f, 0.0f, 0.0f, -1.0f, 0.0f, 1.0f,
+            0.5f, 0.5f, -0.5f, 0.0f, 0.0f, -1.0f, 1.0f, 1.0f,
+            -0.5f, -0.5f, -0.5f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f,
+            -0.5f, 0.5f, -0.5f, 0.0f, 0.0f, -1.0f, 1.0f, 0.0f,
 
             // PRZÓD (Front face)
-            -0.5f, -0.5f,  0.5f,  0.0f,  0.0f,  1.0f,  0.0f, 0.0f,
-            0.5f, -0.5f,  0.5f,  0.0f,  0.0f,  1.0f,  0.0f, 1.0f,
-            0.5f,  0.5f,  0.5f,  0.0f,  0.0f,  1.0f,  1.0f, 1.0f,
-            0.5f,  0.5f,  0.5f,  0.0f,  0.0f,  1.0f,  1.0f, 1.0f,
-            -0.5f,  0.5f,  0.5f,  0.0f,  0.0f,  1.0f,  1.0f, 0.0f,
-            -0.5f, -0.5f,  0.5f,  0.0f,  0.0f,  1.0f,  0.0f, 0.0f,
+            -0.5f, -0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+            0.5f, -0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f,
+            0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f,
+            0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f,
+            -0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f,
+            -0.5f, -0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
 
             // LEWA (Left face)
-            -0.5f,  0.5f,  0.5f, -1.0f,  0.0f,  0.0f,  1.0f, 1.0f,
-            -0.5f,  0.5f, -0.5f, -1.0f,  0.0f,  0.0f,  1.0f, 0.0f,
-            -0.5f, -0.5f, -0.5f, -1.0f,  0.0f,  0.0f,  0.0f, 0.0f,
-            -0.5f, -0.5f, -0.5f, -1.0f,  0.0f,  0.0f,  0.0f, 0.0f,
-            -0.5f, -0.5f,  0.5f, -1.0f,  0.0f,  0.0f,  0.0f, 1.0f,
-            -0.5f,  0.5f,  0.5f, -1.0f,  0.0f,  0.0f,  1.0f, 1.0f,
+            -0.5f, 0.5f, 0.5f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f,
+            -0.5f, 0.5f, -0.5f, -1.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+            -0.5f, -0.5f, -0.5f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            -0.5f, -0.5f, -0.5f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            -0.5f, -0.5f, 0.5f, -1.0f, 0.0f, 0.0f, 0.0f, 1.0f,
+            -0.5f, 0.5f, 0.5f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f,
 
             // PRAWA (Right face)
-            0.5f,  0.5f,  0.5f,  1.0f,  0.0f,  0.0f,  1.0f, 0.0f,
-            0.5f, -0.5f, -0.5f,  1.0f,  0.0f,  0.0f,  0.0f, 1.0f,
-            0.5f,  0.5f, -0.5f,  1.0f,  0.0f,  0.0f,  1.0f, 1.0f,
-            0.5f, -0.5f, -0.5f,  1.0f,  0.0f,  0.0f,  0.0f, 1.0f,
-            0.5f,  0.5f,  0.5f,  1.0f,  0.0f,  0.0f,  1.0f, 0.0f,
-            0.5f, -0.5f,  0.5f,  1.0f,  0.0f,  0.0f,  0.0f, 0.0f,
+            0.5f, 0.5f, 0.5f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+            0.5f, -0.5f, -0.5f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f,
+            0.5f, 0.5f, -0.5f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f,
+            0.5f, -0.5f, -0.5f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f,
+            0.5f, 0.5f, 0.5f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+            0.5f, -0.5f, 0.5f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
 
             // DÓŁ (Bottom face)
-            -0.5f, -0.5f, -0.5f,  0.0f, -1.0f,  0.0f,  1.0f, 0.0f,
-            0.5f, -0.5f, -0.5f,  0.0f, -1.0f,  0.0f,  1.0f, 1.0f,
-            0.5f, -0.5f,  0.5f,  0.0f, -1.0f,  0.0f,  0.0f, 1.0f,
-            0.5f, -0.5f,  0.5f,  0.0f, -1.0f,  0.0f,  0.0f, 1.0f,
-            -0.5f, -0.5f,  0.5f,  0.0f, -1.0f,  0.0f,  0.0f, 0.0f,
-            -0.5f, -0.5f, -0.5f,  0.0f, -1.0f,  0.0f,  1.0f, 0.0f,
+            -0.5f, -0.5f, -0.5f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f,
+            0.5f, -0.5f, -0.5f, 0.0f, -1.0f, 0.0f, 1.0f, 1.0f,
+            0.5f, -0.5f, 0.5f, 0.0f, -1.0f, 0.0f, 0.0f, 1.0f,
+            0.5f, -0.5f, 0.5f, 0.0f, -1.0f, 0.0f, 0.0f, 1.0f,
+            -0.5f, -0.5f, 0.5f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f,
+            -0.5f, -0.5f, -0.5f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f,
 
             // GÓRA (Top face)
-            -0.5f,  0.5f, -0.5f,  0.0f,  1.0f,  0.0f,  1.0f, 0.0f,
-            0.5f,  0.5f,  0.5f,  0.0f,  1.0f,  0.0f,  0.0f, 1.0f,
-            0.5f,  0.5f, -0.5f,  0.0f,  1.0f,  0.0f,  1.0f, 1.0f,
-            0.5f,  0.5f,  0.5f,  0.0f,  1.0f,  0.0f,  0.0f, 1.0f,
-            -0.5f,  0.5f, -0.5f,  0.0f,  1.0f,  0.0f,  1.0f, 0.0f,
-            -0.5f,  0.5f,  0.5f,  0.0f,  1.0f,  0.0f,  0.0f, 0.0f
+            -0.5f, 0.5f, -0.5f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f,
+            0.5f, 0.5f, 0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f,
+            0.5f, 0.5f, -0.5f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f,
+            0.5f, 0.5f, 0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f,
+            -0.5f, 0.5f, -0.5f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f,
+            -0.5f, 0.5f, 0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f
     };
 
     // Piramida (Dach)
     float roofVertices[] = {
             // Przód
             // X, Y, Z   // Normalne       // UV
-            -0.5f, 0.0f, 0.5f,       0.0f, 0.5f, 1.0f,  0.0f, 1.0f,
-            0.5f, 0.0f, 0.5f,       0.0f, 0.5f, 1.0f,  1.0f, 1.0f,
-            0.0f, 0.5f, 0.0f,       0.0f, 0.5f, 1.0f,  0.5f, 0.0f,
+            -0.5f, 0.0f, 0.5f, 0.0f, 0.5f, 1.0f, 0.0f, 1.0f,
+            0.5f, 0.0f, 0.5f, 0.0f, 0.5f, 1.0f, 1.0f, 1.0f,
+            0.0f, 0.5f, 0.0f, 0.0f, 0.5f, 1.0f, 0.5f, 0.0f,
 
             // Prawa
-            0.5f, 0.0f, 0.5f,       1.0f, 0.5f, 0.0f,  0.0f, 1.0f,
-            0.5f, 0.0f, -0.5f,      1.0f, 0.5f, 0.0f,  1.0f, 1.0f,
-            0.0f, 0.5f, 0.0f,       1.0f, 0.5f, 0.0f,  0.5f, 0.0f,
+            0.5f, 0.0f, 0.5f, 1.0f, 0.5f, 0.0f, 0.0f, 1.0f,
+            0.5f, 0.0f, -0.5f, 1.0f, 0.5f, 0.0f, 1.0f, 1.0f,
+            0.0f, 0.5f, 0.0f, 1.0f, 0.5f, 0.0f, 0.5f, 0.0f,
 
             // Tył
-            0.5f, 0.0f, -0.5f,      0.0f, 0.5f, -1.0f, 0.0f, 1.0f,
-            -0.5f, 0.0f, -0.5f,      0.0f, 0.5f, -1.0f, 1.0f, 1.0f,
-            0.0f, 0.5f, 0.0f,       0.0f, 0.5f, -1.0f, 0.5f, 0.0f,
+            0.5f, 0.0f, -0.5f, 0.0f, 0.5f, -1.0f, 0.0f, 1.0f,
+            -0.5f, 0.0f, -0.5f, 0.0f, 0.5f, -1.0f, 1.0f, 1.0f,
+            0.0f, 0.5f, 0.0f, 0.0f, 0.5f, -1.0f, 0.5f, 0.0f,
 
             // Lewa
-            -0.5f, 0.0f, -0.5f,     -1.0f, 0.5f, 0.0f,  0.0f, 1.0f,
-            -0.5f, 0.0f, 0.5f,      -1.0f, 0.5f, 0.0f,  1.0f, 1.0f,
-            0.0f, 0.5f, 0.0f,      -1.0f, 0.5f, 0.0f,  0.5f, 0.0f
+            -0.5f, 0.0f, -0.5f, -1.0f, 0.5f, 0.0f, 0.0f, 1.0f,
+            -0.5f, 0.0f, 0.5f, -1.0f, 0.5f, 0.0f, 1.0f, 1.0f,
+            0.0f, 0.5f, 0.0f, -1.0f, 0.5f, 0.0f, 0.5f, 0.0f
     };
 
     // ==============================================
@@ -782,7 +900,7 @@ bool init() {
             auto *dach = new SceneNode("Dach_" + std::to_string(index));
 
             // Losowy obrót, żeby osiedle wyglądało naturalniej
-            float randomRotY = (float)(rand() % 31) - 15.0f;
+            float randomRotY = (float) (rand() % 31) - 15.0f;
 
             // Konfiguracja Domku (Rodzic)
             domek->Position = glm::vec3(xPos, 0.0f, zPos);
@@ -852,13 +970,13 @@ bool init() {
 
     float floorVertices[] = {
             // Pozycje (X, Y, Z)          // Normalne       // UV
-            halfSizeX, floorY,  halfSizeZ,   0.0f, 1.0f, 0.0f,  uvTilingX, 0.0f,
-            -halfSizeX, floorY,  halfSizeZ,   0.0f, 1.0f, 0.0f,  0.0f,      0.0f,
-            -halfSizeX, floorY, -halfSizeZ,   0.0f, 1.0f, 0.0f,  0.0f,      uvTilingZ,
+            halfSizeX, floorY, halfSizeZ, 0.0f, 1.0f, 0.0f, uvTilingX, 0.0f,
+            -halfSizeX, floorY, halfSizeZ, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+            -halfSizeX, floorY, -halfSizeZ, 0.0f, 1.0f, 0.0f, 0.0f, uvTilingZ,
 
-            halfSizeX, floorY,  halfSizeZ,   0.0f, 1.0f, 0.0f,  uvTilingX, 0.0f,
-            -halfSizeX, floorY, -halfSizeZ,   0.0f, 1.0f, 0.0f,  0.0f,      uvTilingZ,
-            halfSizeX, floorY, -halfSizeZ,   0.0f, 1.0f, 0.0f,  uvTilingX, uvTilingZ
+            halfSizeX, floorY, halfSizeZ, 0.0f, 1.0f, 0.0f, uvTilingX, 0.0f,
+            -halfSizeX, floorY, -halfSizeZ, 0.0f, 1.0f, 0.0f, 0.0f, uvTilingZ,
+            halfSizeX, floorY, -halfSizeZ, 0.0f, 1.0f, 0.0f, uvTilingX, uvTilingZ
     };
 
 
@@ -1001,53 +1119,53 @@ bool init() {
 
     for (int i = 0; i < amountOfHouses; i++) {
         modelMatrices[i] = domkiNodes[i]->globalTransform;
-        roofMatrices[i]  = dachNodes[i]->globalTransform;
+        roofMatrices[i] = dachNodes[i]->globalTransform;
     }
 
     //SKYBOX
     float skyboxVertices[] = {
             // positions
-            -1.0f,  1.0f, -1.0f,
+            -1.0f, 1.0f, -1.0f,
             -1.0f, -1.0f, -1.0f,
             1.0f, -1.0f, -1.0f,
             1.0f, -1.0f, -1.0f,
-            1.0f,  1.0f, -1.0f,
-            -1.0f,  1.0f, -1.0f,
+            1.0f, 1.0f, -1.0f,
+            -1.0f, 1.0f, -1.0f,
 
-            -1.0f, -1.0f,  1.0f,
+            -1.0f, -1.0f, 1.0f,
             -1.0f, -1.0f, -1.0f,
-            -1.0f,  1.0f, -1.0f,
-            -1.0f,  1.0f, -1.0f,
-            -1.0f,  1.0f,  1.0f,
-            -1.0f, -1.0f,  1.0f,
+            -1.0f, 1.0f, -1.0f,
+            -1.0f, 1.0f, -1.0f,
+            -1.0f, 1.0f, 1.0f,
+            -1.0f, -1.0f, 1.0f,
 
             1.0f, -1.0f, -1.0f,
-            1.0f, -1.0f,  1.0f,
-            1.0f,  1.0f,  1.0f,
-            1.0f,  1.0f,  1.0f,
-            1.0f,  1.0f, -1.0f,
+            1.0f, -1.0f, 1.0f,
+            1.0f, 1.0f, 1.0f,
+            1.0f, 1.0f, 1.0f,
+            1.0f, 1.0f, -1.0f,
             1.0f, -1.0f, -1.0f,
 
-            -1.0f, -1.0f,  1.0f,
-            -1.0f,  1.0f,  1.0f,
-            1.0f,  1.0f,  1.0f,
-            1.0f,  1.0f,  1.0f,
-            1.0f, -1.0f,  1.0f,
-            -1.0f, -1.0f,  1.0f,
+            -1.0f, -1.0f, 1.0f,
+            -1.0f, 1.0f, 1.0f,
+            1.0f, 1.0f, 1.0f,
+            1.0f, 1.0f, 1.0f,
+            1.0f, -1.0f, 1.0f,
+            -1.0f, -1.0f, 1.0f,
 
-            -1.0f,  1.0f, -1.0f,
-            1.0f,  1.0f, -1.0f,
-            1.0f,  1.0f,  1.0f,
-            1.0f,  1.0f,  1.0f,
-            -1.0f,  1.0f,  1.0f,
-            -1.0f,  1.0f, -1.0f,
+            -1.0f, 1.0f, -1.0f,
+            1.0f, 1.0f, -1.0f,
+            1.0f, 1.0f, 1.0f,
+            1.0f, 1.0f, 1.0f,
+            -1.0f, 1.0f, 1.0f,
+            -1.0f, 1.0f, -1.0f,
 
             -1.0f, -1.0f, -1.0f,
-            -1.0f, -1.0f,  1.0f,
+            -1.0f, -1.0f, 1.0f,
             1.0f, -1.0f, -1.0f,
             1.0f, -1.0f, -1.0f,
-            -1.0f, -1.0f,  1.0f,
-            1.0f, -1.0f,  1.0f
+            -1.0f, -1.0f, 1.0f,
+            1.0f, -1.0f, 1.0f
     };
     glGenVertexArrays(1, &skyboxVAO);
     glGenBuffers(1, &skyboxVBO);
@@ -1055,7 +1173,7 @@ bool init() {
     glBindBuffer(GL_ARRAY_BUFFER, skyboxVBO);
     glBufferData(GL_ARRAY_BUFFER, sizeof(skyboxVertices), &skyboxVertices, GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *) 0);
 
     std::vector<std::string> faces
             {
@@ -1133,13 +1251,18 @@ void imgui_render() {
         ImGui::Separator();
 
         // Info o trybie sterowania
-        if (guiMode) {
-            ImGui::TextColored(ImVec4(0.0f, 1.0f, 0.0f, 1.0f), "TRYB: GUI (Myszka odblokowana)");
+        if (currentMode == GUI) {
+            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "TRYB 1: GUI (Myszka odblokowana)");
             ImGui::Text("Wcisnij 'Q' aby wrocic do kamery");
-        } else {
-            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "TRYB: KAMERA (Sterowanie WSAD)");
+        } else if (currentMode == FREE_CAMERA) {
+            ImGui::TextColored(ImVec4(0.0f, 0.0f, 1.0f, 1.0f), "TRYB 2: KAMERA (Sterowanie WSAD)");
             ImGui::Text("Wcisnij 'Q' aby zmienic ustawienia");
+        } else if (currentMode == TANK_CONTROL) {
+            ImGui::TextColored(ImVec4(0.0f, 1.0f, 0.0f, 1.0f), "TRYB 3: CZOLG (Sterowanie WSAD)");
         }
+        ImGui::Text("1: Gui");
+        ImGui::Text("2: Kamera");
+        ImGui::Text("3: Czolg");
 
         ImGui::Separator();
         ImGui::Text("Oswietlenie:");
@@ -1159,7 +1282,7 @@ void imgui_render() {
 
             // Jeśli animacja wyłączona, pozwalamy na ręczne przesuwanie
             if (!pointLightAnimate) {
-                if (ImGui::SliderFloat3("Pozycja", (float*)&pointLightNode->Position.x, -20.0f, 20.0f)) {
+                if (ImGui::SliderFloat3("Pozycja", (float *) &pointLightNode->Position.x, -20.0f, 20.0f)) {
                     pointLightNode->updateLocalTransform();
                 }
             }
@@ -1201,8 +1324,8 @@ void imgui_render() {
         if (selectedIndex >= amountOfHouses) selectedIndex = amountOfHouses - 1;
 
         if (amountOfHouses > 0) {
-            SceneNode* selectedDomek = domkiNodes[selectedIndex];
-            SceneNode* selectedDach  = dachNodes[selectedIndex];
+            SceneNode *selectedDomek = domkiNodes[selectedIndex];
+            SceneNode *selectedDach = dachNodes[selectedIndex];
 
             ImGui::Text("Edycja Domku nr: %d", selectedIndex);
 
@@ -1214,7 +1337,7 @@ void imgui_render() {
             // Edytujemy pozycję/rotację/skalę wybranego węzła
             if (ImGui::DragFloat3("Pozycja", &selectedDomek->Position.x, 0.1f)) updateDomek = true;
             if (ImGui::DragFloat3("Rotacja", &selectedDomek->Rotation.x, 1.0f)) updateDomek = true;
-            if (ImGui::DragFloat3("Skala",   &selectedDomek->Scale.x,    0.05f)) updateDomek = true;
+            if (ImGui::DragFloat3("Skala", &selectedDomek->Scale.x, 0.05f)) updateDomek = true;
 
             if (updateDomek) {
                 // A. Przeliczamy hierarchię w grafie
@@ -1243,7 +1366,7 @@ void imgui_render() {
             bool updateDach = false;
             if (ImGui::DragFloat3("Pozycja", &selectedDach->Position.x, 0.05f)) updateDach = true;
             if (ImGui::DragFloat3("Rotacja", &selectedDach->Rotation.x, 1.0f)) updateDach = true;
-            if (ImGui::DragFloat3("Skala",   &selectedDach->Scale.x,    0.05f)) updateDach = true;
+            if (ImGui::DragFloat3("Skala", &selectedDach->Scale.x, 0.05f)) updateDach = true;
 
             if (updateDach) {
                 selectedDach->updateLocalTransform();
@@ -1306,7 +1429,8 @@ void imgui_end() {
 
 //===================movement===================
 void mouse_callback(GLFWwindow *window, double xpos, double ypos) {
-    if (guiMode) return; // Jeśli GUI otwarte, nie ruszamy kamerą
+    if (currentMode == GUI)
+        return;
 
     if (firstMouse) {
         lastX = xpos;
@@ -1314,38 +1438,45 @@ void mouse_callback(GLFWwindow *window, double xpos, double ypos) {
         firstMouse = false;
     }
 
-    float xoffset = xpos - lastX;
-    float yoffset = lastY - ypos;
+    float deltaX = xpos - lastX;
+    float deltaY = lastY - ypos;
+
     lastX = xpos;
     lastY = ypos;
 
-    camera.ProcessMouseMovement(xoffset, yoffset);
+    if (currentMode == FREE_CAMERA) {
+        camera.ProcessMouseMovement(deltaX, deltaY);
+    }
+
+    if (currentMode == TANK_CONTROL) {
+        turretYaw += deltaX * mouseSensitivity;
+        barrelPitch -= deltaY * mouseSensitivity;
+
+        barrelPitch = glm::clamp(barrelPitch, minPitch, maxPitch);
+    }
 }
+
 
 void scroll_callback(GLFWwindow *window, double xoffset, double yoffset) {
     ImGuiIO &io = ImGui::GetIO();
-    if (guiMode || io.WantCaptureMouse) return;
+    if (currentMode == GUI || io.WantCaptureMouse) return;
 
     camera.ProcessMouseScroll(yoffset);
 }
 
 void key_callback(GLFWwindow *window, int key, int scancode, int action, int mods) {
-    // Przełączanie trybu Q (Kamera <-> GUI)
-    if (key == GLFW_KEY_Q && action == GLFW_PRESS) {
-        guiMode = !guiMode;
+    if (action != GLFW_PRESS) return;
 
-        if (guiMode) {
-            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL); // Pokaż kursor
-        } else {
-            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED); // Ukryj kursor
-            firstMouse = true;
-        }
-        return;
+    if (key == GLFW_KEY_1) {
+        currentMode = GUI;
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    } else if (key == GLFW_KEY_2) {
+        currentMode = FREE_CAMERA;
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    } else if (key == GLFW_KEY_3) {
+        currentMode = TANK_CONTROL;
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     }
-
-    ImGuiIO &io = ImGui::GetIO();
-    if (io.WantCaptureKeyboard)
-        return;
 }
 
 void end_frame() {

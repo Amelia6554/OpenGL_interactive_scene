@@ -35,6 +35,7 @@
 #include "Shader.h"
 #include "Camera.h"
 #include "SceneNode.h"
+#include "Model.h"
 
 static void glfw_error_callback(int error, const char *description) {
     fprintf(stderr, "Glfw Error %d: %s\n", error, description);
@@ -90,12 +91,14 @@ const int gridSizeZ = 10;
 float spacing = 10.0f; // Odstępy między domkami
 
 // Ustawienia Czołgu
+// Globalne zmienne
+Model* tankModel = nullptr;
 float tankSpeed = 0.0f;
 float tankRotationSpeed = 0.0f;
 const float TANK_MAX_SPEED = 15.0f;
 const float TANK_ROT_SPEED = 60.0f;
 float turretYaw = 0.0f;   // obrót wieżyczki lewo–prawo
-float barrelPitch = 0.0f;   // podniesienie lufy góra–dół
+//float barrelPitch = 0.0f;   // podniesienie lufy góra–dół
 
 float mouseSensitivity = 0.05f;
 
@@ -333,7 +336,7 @@ void update() {
 
         tankTurretNode->Rotation.y = turretYaw;
          // Dodaj to PRZED ustawieniem Rotation.x
-        tankBarrelNode->Rotation.x = barrelPitch;  // barrelPitch to wartość którą kontrolujesz
+        //tankBarrelNode->Rotation.x = barrelPitch;  // barrelPitch to wartość którą kontrolujesz
 
         tankTurretNode->updateLocalTransform();
         tankBarrelNode->updateLocalTransform();
@@ -347,7 +350,7 @@ void update() {
         );
 
         float distance = 20.0f;  // bliżej
-        float height = 2.0f;    // wyżej
+        float height = 5.0f;    // wyżej
 
 // Pozycja wieżyczki w świecie (korpus + offset wysokości wieżyczki)
         glm::vec3 turretWorldPos = tankBaseNode->Position + glm::vec3(0.0f, 1.5f, 0.0f);
@@ -459,46 +462,92 @@ void render() {
     objectShader->setMat4("view", view);
 
 
-    // ==============================================
-    // === RYSOWANIE CZOŁGU ===
-    // ==============================================
+//    // ==============================================
+//    // === RYSOWANIE CZOŁGU ===
+//    // ==============================================
+//
+//    // !!! TUTAJ BYŁ BRAKUJĄCY ELEMENT !!!
+//    objectShader->use();
+//    // Musimy ponownie aktywować główny shader, bo przed chwilą aktywny był Skybox!
+//
+//    // Opcjonalnie: Ponieważ zmieniliśmy shader, warto upewnić się,
+//    // że macierze View/Projection są aktualne (choć zazwyczaj pamięta stan):
+//    objectShader->setMat4("projection", projection);
+//    objectShader->setMat4("view", view);
+//
+//    // Wyłączamy instancjonowanie, bo czołg to pojedyncze obiekty
+//    objectShader->setBool("isInstanced", false);
+//
+//    glBindVertexArray(tankVAO);
+//    // Możesz tu podpiąć inną teksturę dla czołgu, jeśli załadujesz np. "metal.jpg"
+//    glActiveTexture(GL_TEXTURE0);
+//    glBindTexture(GL_TEXTURE_2D, diffuseMapTank); // Na razie tekstura kontenera
+//
+//    if (tankBaseNode) {
+//        // 1. Rysuj Korpus
+//        objectShader->setMat4("model", tankBaseNode->globalTransform);
+//        glDrawArrays(GL_TRIANGLES, 0, 36);
+//
+//        // 2. Rysuj Wieżyczkę
+//        objectShader->setMat4("model", tankTurretNode->globalTransform);
+//        glDrawArrays(GL_TRIANGLES, 0, 36);
+//
+//        // 3. Rysuj Lufę
+//        objectShader->setMat4("model", tankBarrelNode->globalTransform);
+//        glDrawArrays(GL_TRIANGLES, 0, 36);
+//
+//        glBindTexture(GL_TEXTURE_2D, diffuseMapWalls);
+//
+//        // 4. Rysuj Koła
+//        for (auto wheel: tankWheels) {
+//            objectShader->setMat4("model", wheel->globalTransform);
+//            glDrawArrays(GL_TRIANGLES, 0, 36);
+//        }
+//    }
 
-    // !!! TUTAJ BYŁ BRAKUJĄCY ELEMENT !!!
-    objectShader->use();
-    // Musimy ponownie aktywować główny shader, bo przed chwilą aktywny był Skybox!
+// ==============================================
+// === RYSOWANIE CZOŁGU ===
+// ==============================================
 
-    // Opcjonalnie: Ponieważ zmieniliśmy shader, warto upewnić się,
-    // że macierze View/Projection są aktualne (choć zazwyczaj pamięta stan):
-    objectShader->setMat4("projection", projection);
-    objectShader->setMat4("view", view);
+    if (tankBaseNode && tankModel) {
+        objectShader->use();
+        objectShader->setBool("isInstanced", false);
+        objectShader->setMat4("projection", projection);
+        objectShader->setMat4("view", view);
 
-    // Wyłączamy instancjonowanie, bo czołg to pojedyncze obiekty
-    objectShader->setBool("isInstanced", false);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, diffuseMapTank);
 
-    glBindVertexArray(tankVAO);
-    // Możesz tu podpiąć inną teksturę dla czołgu, jeśli załadujesz np. "metal.jpg"
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, diffuseMapTank); // Na razie tekstura kontenera
+        // ==========================================
+        // RYSOWANIE WEDŁUG NAZW
+        // ==========================================
 
-    if (tankBaseNode) {
-        // 1. Rysuj Korpus
-        objectShader->setMat4("model", tankBaseNode->globalTransform);
-        glDrawArrays(GL_TRIANGLES, 0, 36);
+        for (size_t i = 0; i < tankModel->meshes.size(); i++) {
+            std::string name = tankModel->meshNames[i];
 
-        // 2. Rysuj Wieżyczkę
-        objectShader->setMat4("model", tankTurretNode->globalTransform);
-        glDrawArrays(GL_TRIANGLES, 0, 36);
-
-        // 3. Rysuj Lufę
-        objectShader->setMat4("model", tankBarrelNode->globalTransform);
-        glDrawArrays(GL_TRIANGLES, 0, 36);
-
-        glBindTexture(GL_TEXTURE_2D, diffuseMapWalls);
-
-        // 4. Rysuj Koła
-        for (auto wheel: tankWheels) {
-            objectShader->setMat4("model", wheel->globalTransform);
-            glDrawArrays(GL_TRIANGLES, 0, 36);
+            // WIEŻYCZKA - zawiera "Turret"
+            if (name.find("Turret") != std::string::npos) {
+                objectShader->setMat4("model", tankTurretNode->globalTransform);
+                tankModel->meshes[i].Draw(*objectShader);
+            }
+                // LUFA - zawiera "Barrel" lub "Gun"
+            else if (name.find("Barrel") != std::string::npos ||
+                     name.find("Gun") != std::string::npos ||
+                     name.find("Cannon") != std::string::npos) {
+                objectShader->setMat4("model", tankBarrelNode->globalTransform);
+                tankModel->meshes[i].Draw(*objectShader);
+            }
+                // KOŁA - zawiera "Wheel" lub "Track"
+            else if (name.find("Wheel") != std::string::npos ||
+                     name.find("Track") != std::string::npos) {
+                objectShader->setMat4("model", tankBaseNode->globalTransform);
+                tankModel->meshes[i].Draw(*objectShader);
+            }
+                // KORPUS - wszystko inne
+            else {
+                objectShader->setMat4("model", tankBaseNode->globalTransform);
+                tankModel->meshes[i].Draw(*objectShader);
+            }
         }
     }
 
@@ -710,6 +759,50 @@ void buildTank() {
     tankTurretNode->updateLocalTransform();
     tankBarrelNode->updateLocalTransform();
     for (auto w: tankWheels) w->updateLocalTransform();
+}
+
+
+bool buildTankFromModel() {
+    std::string rootPath = PROJECT_SOURCE_DIR;
+    std::string TankModelPath = rootPath + "/res/models/tank/IS.obj";
+
+    try {
+        tankModel = new Model(TankModelPath.c_str());
+        spdlog::info("Załadowano model czołgu z: {}", TankModelPath);
+        tankModel->PrintMeshNames();
+    } catch (const std::exception &e) {
+        spdlog::error("Nie udało się załadować modelu czołgu: {}", e.what());
+        return false;
+    }
+
+    return true;
+}
+
+void buildTankv2() {
+    // 1. KORPUS (Rodzic całego czołgu)
+    tankBaseNode = new SceneNode("Tank_Base");
+    tankBaseNode->Position = glm::vec3(0.0f, -1.0f, 0.0f); // Podnieś wyżej żeby był widoczny
+    tankBaseNode->Scale = glm::vec3(1.0f); // Jednostkowa skala dla modelu
+    root->addChild(tankBaseNode);
+
+    // 2. WIEŻYCZKA (Dziecko korpusu)
+    tankTurretNode = new SceneNode("Tank_Turret");
+    tankTurretNode->Position = glm::vec3(0.0f, 0.0f, 0.0f);
+    tankTurretNode->Scale = glm::vec3(1.0f);
+    tankBaseNode->addChild(tankTurretNode);
+
+    // 3. LUFA (Dziecko wieżyczki)
+    tankBarrelNode = new SceneNode("Tank_Barrel");
+    tankBarrelNode->Position = glm::vec3(0.0f, 0.0f, 0.0f);
+    tankBarrelNode->Scale = glm::vec3(1.0f);
+    tankTurretNode->addChild(tankBarrelNode);
+
+    // Aktualizuj transformacje
+    tankBaseNode->updateLocalTransform();
+    tankTurretNode->updateLocalTransform();
+    tankBarrelNode->updateLocalTransform();
+
+    spdlog::info("Zbudowano graf sceny czołgu");
 }
 
 
@@ -1206,7 +1299,8 @@ bool init() {
     glBindVertexArray(0);
 
     //czołg
-    buildTank();
+    buildTankv2();
+    buildTankFromModel();
 
 
     // Wysyłamy dane do GPU
@@ -1450,9 +1544,9 @@ void mouse_callback(GLFWwindow *window, double xpos, double ypos) {
 
     if (currentMode == TANK_CONTROL) {
         turretYaw += deltaX * mouseSensitivity;
-        barrelPitch -= deltaY * mouseSensitivity;
+        //barrelPitch -= deltaY * mouseSensitivity;
 
-        barrelPitch = glm::clamp(barrelPitch, minPitch, maxPitch);
+        //barrelPitch = glm::clamp(barrelPitch, minPitch, maxPitch);
     }
 }
 

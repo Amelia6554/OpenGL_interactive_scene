@@ -19,6 +19,9 @@ uniform bool isInstanced;
 // Zwykła macierz
 uniform mat4 model;
 
+uniform bool isTrack;        // Czy to mesh gąsienicy?
+uniform float trackUVOffset; // Offset UV dla animacji
+
 void main()
 {
     // Krok 1: Wybieramy odpowiednią macierz modelu
@@ -39,7 +42,12 @@ void main()
     // Obliczanie normalnej
     Normal = mat3(transpose(inverse(currentModel))) * aNormal;
 
-    TexCoords = aTexCoords;
+    // ANIMACJA UV DLA GĄSIENIC
+    if (isTrack) {
+        TexCoords = vec2(aTexCoords.x, aTexCoords.y + trackUVOffset);
+    } else {
+        TexCoords = aTexCoords;
+    }
 
     gl_Position = projection * view * currentModel * vec4(aPos, 1.0);
 }

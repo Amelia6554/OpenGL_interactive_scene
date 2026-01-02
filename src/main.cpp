@@ -99,6 +99,7 @@ const float TANK_MAX_SPEED = 15.0f;
 const float TANK_ROT_SPEED = 60.0f;
 float turretYaw = 0.0f;   // obrót wieżyczki lewo–prawo
 //float barrelPitch = 0.0f;   // podniesienie lufy góra–dół
+float trackUVOffset = 0.0f;
 
 float mouseSensitivity = 0.05f;
 
@@ -313,22 +314,31 @@ void update() {
         // =========================
         // 1. RUCH I OBRÓT CZOŁGU
         // =========================
-        tankBaseNode->Rotation.y += tankRotationSpeed * deltaTime;
+            // Ruch czołgu
+            tankBaseNode->Rotation.y += tankRotationSpeed * deltaTime;
+            float angleRad = glm::radians(tankBaseNode->Rotation.y);
+            tankBaseNode->Position.x += tankSpeed * sin(angleRad) * deltaTime;
+            tankBaseNode->Position.z += tankSpeed * cos(angleRad) * deltaTime;
 
-        float angleRad = glm::radians(tankBaseNode->Rotation.y);
+            bool isMoving = (std::abs(tankSpeed) > 0.1f || std::abs(tankRotationSpeed) > 0.1f);
 
-        tankBaseNode->Position.x += tankSpeed * sin(angleRad) * deltaTime;
-        tankBaseNode->Position.z += tankSpeed * cos(angleRad) * deltaTime;
+            if (isMoving) {
+                // 1. TEKSTURA GĄSIENIC
+                trackUVOffset -= tankSpeed * deltaTime * 0.05f;
+                if (trackUVOffset > 1.0f) trackUVOffset -= 1.0f;
+                if (trackUVOffset < 0.0f) trackUVOffset += 1.0f;
 
-        // Animacja kół
-        if (std::abs(tankSpeed) > 0.1f || std::abs(tankRotationSpeed) > 0.1f) {
-            for (auto wheel: tankWheels) {
-                wheel->Rotation.x += 300.0f * deltaTime;
-                wheel->updateLocalTransform();
+                // 2. KOŁA
+                static float wheelRotation = 0.0f;
+                wheelRotation += tankSpeed * 50.0f * deltaTime;
+
+//                for (auto wheel : trackWheels) {
+//                    wheel->Rotation.x = wheelRotation;
+//                    wheel->updateLocalTransform();
+//                }
             }
-        }
 
-        tankBaseNode->updateLocalTransform();
+            tankBaseNode->updateLocalTransform();
 
         // =========================
         // 2. SZTYWNA KAMERA FOLLOW
@@ -509,6 +519,48 @@ void render() {
 // === RYSOWANIE CZOŁGU ===
 // ==============================================
 
+//    if (tankBaseNode && tankModel) {
+//        objectShader->use();
+//        objectShader->setBool("isInstanced", false);
+//        objectShader->setMat4("projection", projection);
+//        objectShader->setMat4("view", view);
+//
+//        glActiveTexture(GL_TEXTURE0);
+//        glBindTexture(GL_TEXTURE_2D, diffuseMapTank);
+//
+//        // ==========================================
+//        // RYSOWANIE WEDŁUG NAZW
+//        // ==========================================
+//
+//        for (size_t i = 0; i < tankModel->meshes.size(); i++) {
+//            std::string name = tankModel->meshNames[i];
+//
+//            // WIEŻYCZKA - zawiera "Turret"
+//            if (name.find("Turret") != std::string::npos) {
+//                objectShader->setMat4("model", tankTurretNode->globalTransform);
+//                tankModel->meshes[i].Draw(*objectShader);
+//            }
+//                // LUFA - zawiera "Barrel" lub "Gun"
+//            else if (name.find("Barrel") != std::string::npos ||
+//                     name.find("Gun") != std::string::npos ||
+//                     name.find("Cannon") != std::string::npos) {
+//                objectShader->setMat4("model", tankBarrelNode->globalTransform);
+//                tankModel->meshes[i].Draw(*objectShader);
+//            }
+//                // KOŁA - zawiera "Wheel" lub "Track"
+//            else if (name.find("Wheel") != std::string::npos ||
+//                     name.find("Track") != std::string::npos) {
+//                objectShader->setMat4("model", tankBaseNode->globalTransform);
+//                tankModel->meshes[i].Draw(*objectShader);
+//            }
+//                // KORPUS - wszystko inne
+//            else {
+//                objectShader->setMat4("model", tankBaseNode->globalTransform);
+//                tankModel->meshes[i].Draw(*objectShader);
+//            }
+//        }
+//    }
+
     if (tankBaseNode && tankModel) {
         objectShader->use();
         objectShader->setBool("isInstanced", false);
@@ -518,37 +570,49 @@ void render() {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, diffuseMapTank);
 
-        // ==========================================
-        // RYSOWANIE WEDŁUG NAZW
-        // ==========================================
-
         for (size_t i = 0; i < tankModel->meshes.size(); i++) {
             std::string name = tankModel->meshNames[i];
 
-            // WIEŻYCZKA - zawiera "Turret"
-            if (name.find("Turret") != std::string::npos) {
-                objectShader->setMat4("model", tankTurretNode->globalTransform);
-                tankModel->meshes[i].Draw(*objectShader);
+            // Sprawdź czy to gąsienice
+            bool isTrack = (name.find("Track") != std::string::npos ||
+                            name.find("track") != std::string::npos);
+
+            // WŁĄCZ ANIMACJĘ DLA GĄSIENIC
+            objectShader->setBool("isTrack", isTrack);
+            if (isTrack) {
+                objectShader->setFloat("trackUVOffset", trackUVOffset);
             }
-                // LUFA - zawiera "Barrel" lub "Gun"
-            else if (name.find("Barrel") != std::string::npos ||
-                     name.find("Gun") != std::string::npos ||
-                     name.find("Cannon") != std::string::npos) {
+
+            // ==========================================
+            // POPRAWIONE PRZYPISYWANIE TRANSFORMACJI
+            // ==========================================
+
+            // PRIORYTET 1: LUFA (najbardziej specyficzne)
+            // Musi być PRZED wieżyczką, bo lufa może mieć "Turret" w nazwie!
+            if (name.find("Barrel") != std::string::npos ||
+                name.find("Gun") != std::string::npos ||
+                name.find("Cannon") != std::string::npos ||
+                name.find("barrel") != std::string::npos) {
+
                 objectShader->setMat4("model", tankBarrelNode->globalTransform);
-                tankModel->meshes[i].Draw(*objectShader);
             }
-                // KOŁA - zawiera "Wheel" lub "Track"
-            else if (name.find("Wheel") != std::string::npos ||
-                     name.find("Track") != std::string::npos) {
-                objectShader->setMat4("model", tankBaseNode->globalTransform);
-                tankModel->meshes[i].Draw(*objectShader);
+                // PRIORYTET 2: WIEŻYCZKA
+            else if (name.find("Turret") != std::string::npos ||
+                     name.find("turret") != std::string::npos ||
+                     name.find("Tower") != std::string::npos) {
+
+                objectShader->setMat4("model", tankTurretNode->globalTransform);
             }
-                // KORPUS - wszystko inne
+                // PRIORYTET 3: KORPUS (domyślnie wszystko inne)
             else {
                 objectShader->setMat4("model", tankBaseNode->globalTransform);
-                tankModel->meshes[i].Draw(*objectShader);
             }
+
+            tankModel->meshes[i].Draw(*objectShader);
         }
+
+        // WYŁĄCZ ANIMACJĘ po narysowaniu czołgu
+        objectShader->setBool("isTrack", false);
     }
 
     // ==============================================

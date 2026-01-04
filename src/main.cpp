@@ -70,7 +70,10 @@ void key_callback(GLFWwindow *window, int key, int scancode, int action, int mod
 void calculateDeltaTime();
 
 void buildTank();
-
+////TODO mapy specular dla czołgu
+////TODO ogarnąć kod
+////TODO obrót jednej gąsienicy przy skręcaniu tylko
+////TODO ta wieżyczka
 //===================Consts===================
 constexpr int32_t WINDOW_WIDTH = 1920;
 constexpr int32_t WINDOW_HEIGHT = 1080;
@@ -86,8 +89,8 @@ ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
 
 //===================Settings===================
 // Rozmiar siatki domków
-const int gridSizeX = 10;
-const int gridSizeZ = 10;
+const int gridSizeX = 200;
+const int gridSizeZ = 200;
 float spacing = 10.0f; // Odstępy między domkami
 
 // Ustawienia Czołgu
@@ -126,6 +129,8 @@ bool pointLightAnimate = true; // Checkbox: czy animować latające światło
 Shader *objectShader = nullptr;
 Shader *lightSourceShader = nullptr;
 Shader *skyBoxShader = nullptr;
+Shader *reflectShader = nullptr;
+Shader *refractShader = nullptr;
 
 //VBO, VAO dla geometrii
 unsigned int wallsVBO, wallsVAO; // Kostka (ściany)
@@ -166,6 +171,7 @@ unsigned int specularMapWalls;
 unsigned int specularMapRoof;
 unsigned int specularMapFloor;
 unsigned int cubemapTexture;
+unsigned int specularMapTank;
 
 // timing
 float deltaTime = 0.0f;
@@ -472,94 +478,9 @@ void render() {
     objectShader->setMat4("view", view);
 
 
-//    // ==============================================
-//    // === RYSOWANIE CZOŁGU ===
-//    // ==============================================
-//
-//    // !!! TUTAJ BYŁ BRAKUJĄCY ELEMENT !!!
-//    objectShader->use();
-//    // Musimy ponownie aktywować główny shader, bo przed chwilą aktywny był Skybox!
-//
-//    // Opcjonalnie: Ponieważ zmieniliśmy shader, warto upewnić się,
-//    // że macierze View/Projection są aktualne (choć zazwyczaj pamięta stan):
-//    objectShader->setMat4("projection", projection);
-//    objectShader->setMat4("view", view);
-//
-//    // Wyłączamy instancjonowanie, bo czołg to pojedyncze obiekty
-//    objectShader->setBool("isInstanced", false);
-//
-//    glBindVertexArray(tankVAO);
-//    // Możesz tu podpiąć inną teksturę dla czołgu, jeśli załadujesz np. "metal.jpg"
-//    glActiveTexture(GL_TEXTURE0);
-//    glBindTexture(GL_TEXTURE_2D, diffuseMapTank); // Na razie tekstura kontenera
-//
-//    if (tankBaseNode) {
-//        // 1. Rysuj Korpus
-//        objectShader->setMat4("model", tankBaseNode->globalTransform);
-//        glDrawArrays(GL_TRIANGLES, 0, 36);
-//
-//        // 2. Rysuj Wieżyczkę
-//        objectShader->setMat4("model", tankTurretNode->globalTransform);
-//        glDrawArrays(GL_TRIANGLES, 0, 36);
-//
-//        // 3. Rysuj Lufę
-//        objectShader->setMat4("model", tankBarrelNode->globalTransform);
-//        glDrawArrays(GL_TRIANGLES, 0, 36);
-//
-//        glBindTexture(GL_TEXTURE_2D, diffuseMapWalls);
-//
-//        // 4. Rysuj Koła
-//        for (auto wheel: tankWheels) {
-//            objectShader->setMat4("model", wheel->globalTransform);
-//            glDrawArrays(GL_TRIANGLES, 0, 36);
-//        }
-//    }
-
-// ==============================================
-// === RYSOWANIE CZOŁGU ===
-// ==============================================
-
-//    if (tankBaseNode && tankModel) {
-//        objectShader->use();
-//        objectShader->setBool("isInstanced", false);
-//        objectShader->setMat4("projection", projection);
-//        objectShader->setMat4("view", view);
-//
-//        glActiveTexture(GL_TEXTURE0);
-//        glBindTexture(GL_TEXTURE_2D, diffuseMapTank);
-//
-//        // ==========================================
-//        // RYSOWANIE WEDŁUG NAZW
-//        // ==========================================
-//
-//        for (size_t i = 0; i < tankModel->meshes.size(); i++) {
-//            std::string name = tankModel->meshNames[i];
-//
-//            // WIEŻYCZKA - zawiera "Turret"
-//            if (name.find("Turret") != std::string::npos) {
-//                objectShader->setMat4("model", tankTurretNode->globalTransform);
-//                tankModel->meshes[i].Draw(*objectShader);
-//            }
-//                // LUFA - zawiera "Barrel" lub "Gun"
-//            else if (name.find("Barrel") != std::string::npos ||
-//                     name.find("Gun") != std::string::npos ||
-//                     name.find("Cannon") != std::string::npos) {
-//                objectShader->setMat4("model", tankBarrelNode->globalTransform);
-//                tankModel->meshes[i].Draw(*objectShader);
-//            }
-//                // KOŁA - zawiera "Wheel" lub "Track"
-//            else if (name.find("Wheel") != std::string::npos ||
-//                     name.find("Track") != std::string::npos) {
-//                objectShader->setMat4("model", tankBaseNode->globalTransform);
-//                tankModel->meshes[i].Draw(*objectShader);
-//            }
-//                // KORPUS - wszystko inne
-//            else {
-//                objectShader->setMat4("model", tankBaseNode->globalTransform);
-//                tankModel->meshes[i].Draw(*objectShader);
-//            }
-//        }
-//    }
+    // ==============================================
+    // === RYSOWANIE CZOŁGU ===
+    // ==============================================
 
     if (tankBaseNode && tankModel) {
         objectShader->use();
@@ -583,6 +504,8 @@ void render() {
                 objectShader->setFloat("trackUVOffset", trackUVOffset);
             }
 
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, specularMapTank);
             // ==========================================
             // POPRAWIONE PRZYPISYWANIE TRANSFORMACJI
             // ==========================================
@@ -594,7 +517,23 @@ void render() {
                 name.find("Cannon") != std::string::npos ||
                 name.find("barrel") != std::string::npos) {
 
-                objectShader->setMat4("model", tankBarrelNode->globalTransform);
+                //objectShader->setMat4("model", tankBarrelNode->globalTransform);
+                refractShader->use();
+                refractShader->setMat4("projection", projection);
+                refractShader->setMat4("view", view);
+                refractShader->setMat4("model", tankBarrelNode->globalTransform);
+                refractShader->setVec3("viewPos", camera.Position);
+
+                // Podpinamy cubemapę (tę samą co dla Skyboxa)
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapTexture);
+                refractShader->setInt("skybox", 0);
+
+                tankModel->meshes[i].Draw(*refractShader);
+
+                // Po narysowaniu lufy wracamy do głównego shadera
+                objectShader->use();
+                continue;
             }
                 // PRIORYTET 2: WIEŻYCZKA
             else if (name.find("Turret") != std::string::npos ||
@@ -602,6 +541,25 @@ void render() {
                      name.find("Tower") != std::string::npos) {
 
                 objectShader->setMat4("model", tankTurretNode->globalTransform);
+            } else if (name.find("Wheel") != std::string::npos ||
+                       name.find("wheel") != std::string::npos){
+                //objectShader->setMat4("model", tankBarrelNode->globalTransform);
+                reflectShader->use();
+                reflectShader->setMat4("projection", projection);
+                reflectShader->setMat4("view", view);
+                reflectShader->setMat4("model", tankBaseNode->globalTransform);
+                reflectShader->setVec3("viewPos", camera.Position);
+
+                // Podpinamy cubemapę (tę samą co dla Skyboxa)
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapTexture);
+                reflectShader->setInt("skybox", 0);
+
+                tankModel->meshes[i].Draw(*reflectShader);
+
+                // Po narysowaniu lufy wracamy do głównego shadera
+                objectShader->use();
+                continue;
             }
                 // PRIORYTET 3: KORPUS (domyślnie wszystko inne)
             else {
@@ -918,10 +876,15 @@ bool init() {
     std::string objFragPath = rootPath + "/res/shaders/objectShader.frag";
     std::string skyVertPath = rootPath + "/res/shaders/skyBoxShader.vert";
     std::string skyFragPath = rootPath + "/res/shaders/skyBoxShader.frag";
+    std::string reflectVertPath = rootPath + "/res/shaders/reflectShader.vert";
+    std::string reflectFragPath = rootPath + "/res/shaders/reflectShader.frag";
+    std::string refractFragPath = rootPath + "/res/shaders/refractShader.frag";
 
     objectShader = new Shader(objVertPath.c_str(), objFragPath.c_str());
     lightSourceShader = new Shader(lightVertPath.c_str(), lightFragPath.c_str());
     skyBoxShader = new Shader(skyVertPath.c_str(), skyFragPath.c_str());
+    reflectShader = new Shader(reflectVertPath.c_str(), reflectFragPath.c_str());
+    refractShader = new Shader(reflectVertPath.c_str(), refractFragPath.c_str());
 
     // ==============================================
     // === DANE WIERZCHOŁKÓW ===
@@ -1016,6 +979,7 @@ bool init() {
 
     //czołg
     diffuseMapTank = loadTexture((rootPath + "/res/textures/tankTexture.jpg").c_str());
+    specularMapTank = loadTexture((rootPath + "/res/textures/res/models/tank/IS_SM.png").c_str());
 
     // ==============================================
     // === GENEROWANIE GRAFU SCENY I POZYCJI ===
@@ -1332,14 +1296,23 @@ bool init() {
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *) 0);
 
+//    std::vector<std::string> faces
+//            {
+//                    rootPath + "/res/textures/skybox/right.jpg",
+//                    rootPath + "/res/textures/skybox/left.jpg",
+//                    rootPath + "/res/textures/skybox/top.jpg",
+//                    rootPath + "/res/textures/skybox/bottom.jpg",
+//                    rootPath + "/res/textures/skybox/front.jpg",
+//                    rootPath + "/res/textures/skybox/back.jpg"
+//            };
     std::vector<std::string> faces
             {
-                    rootPath + "/res/textures/skybox/right.jpg",
-                    rootPath + "/res/textures/skybox/left.jpg",
-                    rootPath + "/res/textures/skybox/top.jpg",
-                    rootPath + "/res/textures/skybox/bottom.jpg",
-                    rootPath + "/res/textures/skybox/front.jpg",
-                    rootPath + "/res/textures/skybox/back.jpg"
+                    rootPath + "/res/textures/Storforsen4/posx.jpg",
+                    rootPath + "/res/textures/Storforsen4/negx.jpg",
+                    rootPath + "/res/textures/Storforsen4/posy.jpg",
+                    rootPath + "/res/textures/Storforsen4/negy.jpg",
+                    rootPath + "/res/textures/Storforsen4/posz.jpg",
+                    rootPath + "/res/textures/Storforsen4/negz.jpg"
             };
     cubemapTexture = loadCubemap(faces);
 
@@ -1607,7 +1580,7 @@ void mouse_callback(GLFWwindow *window, double xpos, double ypos) {
     }
 
     if (currentMode == TANK_CONTROL) {
-        turretYaw += deltaX * mouseSensitivity;
+        turretYaw -= deltaX * mouseSensitivity;
         //barrelPitch -= deltaY * mouseSensitivity;
 
         //barrelPitch = glm::clamp(barrelPitch, minPitch, maxPitch);

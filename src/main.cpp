@@ -69,11 +69,6 @@ void key_callback(GLFWwindow *window, int key, int scancode, int action, int mod
 //deltaTime
 void calculateDeltaTime();
 
-void buildTank();
-////TODO mapy specular dla czołgu
-////TODO ogarnąć kod
-////TODO obrót jednej gąsienicy przy skręcaniu tylko
-////TODO ta wieżyczka
 //===================Consts===================
 constexpr int32_t WINDOW_WIDTH = 1920;
 constexpr int32_t WINDOW_HEIGHT = 1080;
@@ -101,15 +96,9 @@ float tankRotationSpeed = 0.0f;
 const float TANK_MAX_SPEED = 15.0f;
 const float TANK_ROT_SPEED = 60.0f;
 float turretYaw = 0.0f;   // obrót wieżyczki lewo–prawo
-//float barrelPitch = 0.0f;   // podniesienie lufy góra–dół
 float trackUVOffset = 0.0f;
 
 float mouseSensitivity = 0.05f;
-
-// Ograniczenia lufy
-float minPitch = -10.0f;
-float maxPitch = 10.0f;
-
 
 //===================OpenGL===================
 //camera
@@ -166,12 +155,10 @@ std::vector<SceneNode *> dachNodes;
 unsigned int diffuseMapWalls;
 unsigned int diffuseMapRoof;
 unsigned int diffuseMapFloor;
-unsigned int diffuseMapTank;
 unsigned int specularMapWalls;
 unsigned int specularMapRoof;
 unsigned int specularMapFloor;
 unsigned int cubemapTexture;
-unsigned int specularMapTank;
 
 // timing
 float deltaTime = 0.0f;
@@ -218,7 +205,6 @@ SpotLightSettings spotLights[2] = {
 SceneNode *tankBaseNode = nullptr;   // Korpus (Rodzic)
 SceneNode *tankTurretNode = nullptr; // Wieżyczka (Dziecko korpusu)
 SceneNode *tankBarrelNode = nullptr; // Lufa (Dziecko wieżyczki)
-std::vector<SceneNode *> tankWheels;  // Koła (Dzieci korpusu)
 
 //===================main loop===================
 int main(int, char **) {
@@ -317,100 +303,71 @@ void update() {
 
 
     if (currentMode == TANK_CONTROL && tankBaseNode) {
-        // =========================
-        // 1. RUCH I OBRÓT CZOŁGU
-        // =========================
-            // Ruch czołgu
-            tankBaseNode->Rotation.y += tankRotationSpeed * deltaTime;
-            float angleRad = glm::radians(tankBaseNode->Rotation.y);
-            tankBaseNode->Position.x += tankSpeed * sin(angleRad) * deltaTime;
-            tankBaseNode->Position.z += tankSpeed * cos(angleRad) * deltaTime;
 
-            bool isMoving = (std::abs(tankSpeed) > 0.1f || std::abs(tankRotationSpeed) > 0.1f);
+        // =========================================================
+        // 1. TRANSFORMACJA KADŁUBA (TANK BASE)
+        // =========================================================
+        // Aktualizacja rotacji kadłuba w osi Y na podstawie deltaTime
+        tankBaseNode->Rotation.y += tankRotationSpeed * deltaTime;
+        float angleRad = glm::radians(tankBaseNode->Rotation.y);
 
-            if (isMoving) {
-                // 1. TEKSTURA GĄSIENIC
-                trackUVOffset -= tankSpeed * deltaTime * 0.05f;
-                if (trackUVOffset > 1.0f) trackUVOffset -= 1.0f;
-                if (trackUVOffset < 0.0f) trackUVOffset += 1.0f;
+        // Obliczanie wektora translacji w płaszczyźnie XZ (Forward Vector)
+        tankBaseNode->Position.x += tankSpeed * sin(angleRad) * deltaTime;
+        tankBaseNode->Position.z += tankSpeed * cos(angleRad) * deltaTime;
 
-                // 2. KOŁA
-                static float wheelRotation = 0.0f;
-                wheelRotation += tankSpeed * 50.0f * deltaTime;
+        // Przeliczenie macierzy lokalnej kadłuba
+        tankBaseNode->updateLocalTransform();
 
-//                for (auto wheel : trackWheels) {
-//                    wheel->Rotation.x = wheelRotation;
-//                    wheel->updateLocalTransform();
-//                }
-            }
-
-            tankBaseNode->updateLocalTransform();
-
-        // =========================
-        // 2. SZTYWNA KAMERA FOLLOW
-        // =========================
-
+        // =========================================================
+        // 2. KONTROLA WIEŻY I DZIAŁA (TURRET & GUN)
+        // =========================================================
+        // Synchronizacja rotacji wieży z wejściem myszy (Yaw)
         tankTurretNode->Rotation.y = turretYaw;
-         // Dodaj to PRZED ustawieniem Rotation.x
-        //tankBarrelNode->Rotation.x = barrelPitch;  // barrelPitch to wartość którą kontrolujesz
 
+        // Lufa zablokowana w płaszczyźnie poziomej (Pitch = 0)
         tankTurretNode->updateLocalTransform();
-        tankBarrelNode->updateLocalTransform();
 
-        // Wektor kierunku wieżyczki (nie korpusu!)
-        float turretYawRad = glm::radians(tankBaseNode->Rotation.y + tankTurretNode->Rotation.y);
-        glm::vec3 turretBack(
-                -sin(turretYawRad),  // minus = do tyłu
-                0.0f,
-                -cos(turretYawRad)
-        );
+        // =========================================================
+        // 3. ANIMACJA TEKSTUR GĄSIENIC (UV OFFSET)
+        // =========================================================
+        // Przesunięcie współrzędnych UV zależne od wektora prędkości liniowej
+        if (std::abs(tankSpeed) > 0.1f || std::abs(tankRotationSpeed) > 0.1f) {
+            trackUVOffset -= tankSpeed * deltaTime * 0.05f;
 
-        float distance = 20.0f;  // bliżej
-        float height = 5.0f;    // wyżej
+            // Normalizacja wartości offsetu do przedziału [0, 1]
+            if (trackUVOffset > 1.0f) trackUVOffset -= 1.0f;
+            if (trackUVOffset < 0.0f) trackUVOffset += 1.0f;
+        }
 
-// Pozycja wieżyczki w świecie (korpus + offset wysokości wieżyczki)
+        // =========================================================
+        // 4. LOGIKA KAMERY ŚLEDZĄCEJ (THIRD-PERSON VIEW)
+        // =========================================================
+        // Obliczanie globalnej orientacji wieży (Suma rotacji Base + Turret)
+        float worldTurretYawRad = glm::radians(tankBaseNode->Rotation.y + tankTurretNode->Rotation.y);
+
+        // Definicja punktu zakotwiczenia kamery (World Space Pivot)
         glm::vec3 turretWorldPos = tankBaseNode->Position + glm::vec3(0.0f, 1.5f, 0.0f);
-// ^ dostosuj 1.5f do wysokości twojej wieżyczki
 
-// Kamera zawsze za wieżyczką (nie za korpusem!)
-        camera.Position = turretWorldPos + turretBack * distance + glm::vec3(0.0f, height, 0.0f);
+        // Wyznaczanie wektorów kierunkowych kamery i celu (Forward/Back)
+        glm::vec3 barrelForward(sin(worldTurretYawRad), 0.0f, cos(worldTurretYawRad));
+        glm::vec3 cameraOffsetDir(-sin(worldTurretYawRad), 0.0f, -cos(worldTurretYawRad));
 
-// Pitch lufy
-        float pitchRad = glm::radians(tankBarrelNode->Rotation.x);
+        // Pozycjonowanie kamery w relacji do wieży (Dystans: 20, Wysokość: 5)
+        camera.Position = turretWorldPos + (cameraOffsetDir * 20.0f) + glm::vec3(0.0f, 5.0f, 0.0f);
 
-// Wektor kierunku strzału lufy w świecie
-        glm::vec3 barrelForward(
-                sin(turretYawRad) * cos(pitchRad), // X
-                sin(pitchRad),                     // Y
-                cos(turretYawRad) * cos(pitchRad)  // Z
-        );
-
-// Pozycja wylotu lufy w świecie
-        glm::vec3 barrelWorldPos = turretWorldPos + barrelForward * 2.0f;
-// ^ 2.0f = długość lufy, dostosuj do modelu
-
-        glm::vec3 lookTarget = barrelWorldPos + barrelForward * 50.0f;
-        //glm::vec3 desiredFront = glm::normalize(lookTarget - camera.Position);
-        //camera.Front = glm::normalize(glm::mix(camera.Front, desiredFront, 0.15f));
+        // Wyznaczanie LookTarget i rekonstrukcja bazy kamery
+        glm::vec3 lookTarget = turretWorldPos + (barrelForward * 50.0f);
         camera.Front = glm::normalize(lookTarget - camera.Position);
-        //camera.Front = glm::normalize(glm::mix(camera.Front, lookTarget, 0.15f));
         camera.Right = glm::normalize(glm::cross(camera.Front, glm::vec3(0.0f, 1.0f, 0.0f)));
         camera.Up = glm::normalize(glm::cross(camera.Right, camera.Front));
-
-//// Wieżyczka obraca się tylko wokół osi Y (lokalnie!)
-//        tankTurretNode->Rotation.y = turretYaw;
-//
-//// Lufa podnosi się tylko wokół osi X (lokalnie!)
-//        tankBarrelNode->Rotation.x = barrelPitch;
-//
-//        tankTurretNode->updateLocalTransform();
-//        tankBarrelNode->updateLocalTransform();
     }
 
-
-    // Aktualizujemy CAŁY GRAF SCENY
-    if (root) root->updateGlobal();
-
+// =========================================================
+// 5. AKTUALIZACJA GRAFU SCENY (GLOBAL TRANSFORMS)
+// =========================================================
+    if (root) {
+        root->updateGlobal();
+    }
 }
 
 void render() {
@@ -477,99 +434,82 @@ void render() {
     objectShader->setMat4("projection", projection);
     objectShader->setMat4("view", view);
 
-
     // ==============================================
-    // === RYSOWANIE CZOŁGU ===
+    // === RYSOWANIE CZOŁGU (MODEL + SCENE GRAPH) ===
     // ==============================================
 
     if (tankBaseNode && tankModel) {
+
+        // --- 1. KONFIGURACJA MAPY ŚRODOWISKOWEJ (SKYBOX) ---
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapTexture);
+
+        // --- 2. PARAMETRYZACJA GŁÓWNEGO SHADERA OBIEKTÓW ---
         objectShader->use();
-        objectShader->setBool("isInstanced", false);
         objectShader->setMat4("projection", projection);
         objectShader->setMat4("view", view);
+        objectShader->setBool("isInstanced", false);
 
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, diffuseMapTank);
-
+        // --- 3. ITERACJA PO KOMPONENTACH GEOMETRII (MESH TRAVERSAL) ---
         for (size_t i = 0; i < tankModel->meshes.size(); i++) {
-            std::string name = tankModel->meshNames[i];
+            const std::string& meshName = tankModel->meshNames[i];
 
-            // Sprawdź czy to gąsienice
-            bool isTrack = (name.find("Track") != std::string::npos ||
-                            name.find("track") != std::string::npos);
-
-            // WŁĄCZ ANIMACJĘ DLA GĄSIENIC
+            // --- A. OBSŁUGA DYNAMICZNEGO OFFSETU UV (GĄSIENICE) ---
+            // Detekcja meshy gąsienic na podstawie nazewnictwa w pliku .obj.
+            bool isTrack = (meshName.find("Track") != std::string::npos ||
+                            meshName.find("track") != std::string::npos);
             objectShader->setBool("isTrack", isTrack);
             if (isTrack) {
                 objectShader->setFloat("trackUVOffset", trackUVOffset);
             }
 
-            glActiveTexture(GL_TEXTURE1);
-            glBindTexture(GL_TEXTURE_2D, specularMapTank);
-            // ==========================================
-            // POPRAWIONE PRZYPISYWANIE TRANSFORMACJI
-            // ==========================================
+            // --- B. SELEKCJA TRANSFORMACJI I SPECJALISTYCZNYCH SHADERÓW ---
 
-            // PRIORYTET 1: LUFA (najbardziej specyficzne)
-            // Musi być PRZED wieżyczką, bo lufa może mieć "Turret" w nazwie!
-            if (name.find("Barrel") != std::string::npos ||
-                name.find("Gun") != std::string::npos ||
-                name.find("Cannon") != std::string::npos ||
-                name.find("barrel") != std::string::npos) {
+            // DZIAŁO: Wykorzystuje transformację z liścia hierarchii (BarrelNode).
+            if (meshName.find("Barrel") != std::string::npos || meshName.find("barrel") != std::string::npos ||
+                meshName.find("gun") != std::string::npos || meshName.find("Gun") != std::string::npos)
+            {
+                objectShader->setMat4("model", tankBarrelNode->globalTransform);
+                tankModel->meshes[i].Draw(*objectShader);
+            }
 
-                //objectShader->setMat4("model", tankBarrelNode->globalTransform);
+                // WIEŻA: Implementacja efektu refrakcji (przezroczystość/załamanie światła).
+            else if (meshName.find("Turret") != std::string::npos || meshName.find("turret") != std::string::npos)
+            {
                 refractShader->use();
                 refractShader->setMat4("projection", projection);
                 refractShader->setMat4("view", view);
-                refractShader->setMat4("model", tankBarrelNode->globalTransform);
                 refractShader->setVec3("viewPos", camera.Position);
-
-                // Podpinamy cubemapę (tę samą co dla Skyboxa)
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapTexture);
-                refractShader->setInt("skybox", 0);
+                refractShader->setInt("skybox", 2); // Pobieranie danych z GL_TEXTURE2
+                refractShader->setMat4("model", tankTurretNode->globalTransform);
 
                 tankModel->meshes[i].Draw(*refractShader);
-
-                // Po narysowaniu lufy wracamy do głównego shadera
-                objectShader->use();
-                continue;
+                objectShader->use(); // Powrót do potoku głównego
             }
-                // PRIORYTET 2: WIEŻYCZKA
-            else if (name.find("Turret") != std::string::npos ||
-                     name.find("turret") != std::string::npos ||
-                     name.find("Tower") != std::string::npos) {
 
-                objectShader->setMat4("model", tankTurretNode->globalTransform);
-            } else if (name.find("Wheel") != std::string::npos ||
-                       name.find("wheel") != std::string::npos){
-                //objectShader->setMat4("model", tankBarrelNode->globalTransform);
+                // KOŁA: Implementacja efektu refleksji (odbicia lustrzane otoczenia).
+            else if (meshName.find("Wheel") != std::string::npos || meshName.find("wheel") != std::string::npos)
+            {
                 reflectShader->use();
                 reflectShader->setMat4("projection", projection);
                 reflectShader->setMat4("view", view);
-                reflectShader->setMat4("model", tankBaseNode->globalTransform);
                 reflectShader->setVec3("viewPos", camera.Position);
-
-                // Podpinamy cubemapę (tę samą co dla Skyboxa)
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapTexture);
-                reflectShader->setInt("skybox", 0);
+                reflectShader->setInt("skybox", 2);
+                reflectShader->setMat4("model", tankBaseNode->globalTransform);
 
                 tankModel->meshes[i].Draw(*reflectShader);
-
-                // Po narysowaniu lufy wracamy do głównego shadera
                 objectShader->use();
-                continue;
-            }
-                // PRIORYTET 3: KORPUS (domyślnie wszystko inne)
-            else {
-                objectShader->setMat4("model", tankBaseNode->globalTransform);
             }
 
-            tankModel->meshes[i].Draw(*objectShader);
+                // KADŁUB I POZOSTAŁE: Standardowy model oświetlenia Blinn-Phong.
+            else
+            {
+                objectShader->setMat4("model", tankBaseNode->globalTransform);
+                tankModel->meshes[i].Draw(*objectShader);
+            }
         }
 
-        // WYŁĄCZ ANIMACJĘ po narysowaniu czołgu
+        // Przywrócenie domyślnego stanu potoku renderującego.
         objectShader->setBool("isTrack", false);
     }
 
@@ -640,7 +580,9 @@ void render() {
         glDrawArrays(GL_TRIANGLES, 0, 36);
     }
 
-    //skyBox
+    // ==============================================
+    // === SKYBOX RENDER CUBE MAP ===
+    // ==============================================
     // draw skybox as last
     glDepthFunc(
             GL_LEQUAL);  // change depth function so depth test passes when values are equal to depth buffer's content
@@ -655,10 +597,6 @@ void render() {
     glDrawArrays(GL_TRIANGLES, 0, 36);
     glBindVertexArray(0);
     glDepthFunc(GL_LESS); // set depth function back to default
-
-
-
-
 
 }
 
@@ -736,54 +674,6 @@ unsigned int loadCubemap(std::vector<std::string> faces) {
     return textureID;
 }
 
-void buildTank() {
-    // 1. KORPUS (Rodzic całego czołgu)
-    tankBaseNode = new SceneNode("Tank_Base");
-    tankBaseNode->Position = glm::vec3(0.0f, 0.5f, 0.0f); // Startowa pozycja czołgu
-    tankBaseNode->Scale = glm::vec3(2.5f, 1.0f, 4.0f);    // Spłaszczony prostopadłościan
-    root->addChild(tankBaseNode); // Podpinamy czołg do świata
-
-    // 2. WIEŻYCZKA (Dziecko korpusu)
-    tankTurretNode = new SceneNode("Tank_Turret");
-    tankTurretNode->Position = glm::vec3(0.0f, 0.5f, 0.0f); // Położona na górze korpusu (względem rodzica!)
-    tankTurretNode->Scale = glm::vec3(0.6f, 0.6f, 0.6f);    // Mniejsza od korpusu (skala jest mnożona przez rodzica!)
-    // UWAGA: Skala w SceneNode dziedziczy. Jeśli Korpus ma skalę 4.0 w osi Z,
-    // to dziecko ze skalą 1.0 też będzie rozciągnięte.
-    // Żeby wieżyczka była "kształtna", trzeba skorygować skalę odwrotnie do rodzica
-    // LUB (łatwiej) zbudować hierarchię tak, by geometria była dzieckiem węzła transformacji.
-    // Ale w tej prostej wersji po prostu dobierzemy liczby "na oko".
-
-    // Resetujemy skalę dziedziczoną (hack dla prostoty, żeby wieża nie była płaska jak korpus)
-    // W idealnym grafie sceny geometria jest oddzielona od węzłów logicznych, ale tu robimy szybko.
-    // Ustawmy pozycję wyżej.
-    tankBaseNode->addChild(tankTurretNode);
-
-    // 3. LUFA (Dziecko wieżyczki)
-    tankBarrelNode = new SceneNode("Tank_Barrel");
-    tankBarrelNode->Position = glm::vec3(0.0f, 0.0f, 0.5f); // Z przodu wieżyczki
-    tankBarrelNode->Scale = glm::vec3(0.2f, 0.2f, 2.0f);    // Długa i cienka
-    tankTurretNode->addChild(tankBarrelNode);
-
-    // 4. KOŁA (Dzieci korpusu) - zrobimy 6 kół (po 3 na stronę)
-    for (int i = 0; i < 6; i++) {
-        SceneNode *wheel = new SceneNode("Wheel_" + std::to_string(i));
-        float zPos = -0.3f + (i % 3) * 0.3f; // Rozstawienie wzdłuż
-        float xPos = (i < 3) ? 0.55f : -0.55f; // Prawa lub lewa strona
-
-        wheel->Position = glm::vec3(xPos, -0.2f, zPos);
-        wheel->Scale = glm::vec3(0.2f, 0.4f, 0.2f);
-        tankBaseNode->addChild(wheel);
-        tankWheels.push_back(wheel);
-    }
-
-    // Aktualizujemy transformacje lokalne
-    tankBaseNode->updateLocalTransform();
-    tankTurretNode->updateLocalTransform();
-    tankBarrelNode->updateLocalTransform();
-    for (auto w: tankWheels) w->updateLocalTransform();
-}
-
-
 bool buildTankFromModel() {
     std::string rootPath = PROJECT_SOURCE_DIR;
     std::string TankModelPath = rootPath + "/res/models/tank/IS.obj";
@@ -800,11 +690,11 @@ bool buildTankFromModel() {
     return true;
 }
 
-void buildTankv2() {
+void buildTank() {
     // 1. KORPUS (Rodzic całego czołgu)
     tankBaseNode = new SceneNode("Tank_Base");
-    tankBaseNode->Position = glm::vec3(0.0f, -1.0f, 0.0f); // Podnieś wyżej żeby był widoczny
-    tankBaseNode->Scale = glm::vec3(1.0f); // Jednostkowa skala dla modelu
+    tankBaseNode->Position = glm::vec3(0.0f, -1.0f, 0.0f);
+    tankBaseNode->Scale = glm::vec3(1.0f);
     root->addChild(tankBaseNode);
 
     // 2. WIEŻYCZKA (Dziecko korpusu)
@@ -826,7 +716,6 @@ void buildTankv2() {
 
     spdlog::info("Zbudowano graf sceny czołgu");
 }
-
 
 //===================inti functions===================
 
@@ -976,10 +865,6 @@ bool init() {
     specularMapWalls = loadTexture((rootPath + "/res/textures/container2_specular.png").c_str());
     specularMapRoof = loadTexture((rootPath + "/res/textures/blue_wooden_roof_specular.png").c_str());
     specularMapFloor = loadTexture((rootPath + "/res/textures/Poliigon_GrassPatchyGround_specular.jpg").c_str());
-
-    //czołg
-    diffuseMapTank = loadTexture((rootPath + "/res/textures/tankTexture.jpg").c_str());
-    specularMapTank = loadTexture((rootPath + "/res/textures/res/models/tank/IS_SM.png").c_str());
 
     // ==============================================
     // === GENEROWANIE GRAFU SCENY I POZYCJI ===
@@ -1319,24 +1204,8 @@ bool init() {
     skyBoxShader->use();
     skyBoxShader->setInt("skybox", 0);
 
-
-    glGenVertexArrays(1, &tankVAO);
-    glBindVertexArray(tankVAO);
-
-    glBindBuffer(GL_ARRAY_BUFFER, wallsVBO); // Używamy tej samej geometrii co domki!
-
-    // Konfigurujemy TYLKO atrybuty wierzchołka (0, 1, 2), BEZ macierzy (3, 4, 5, 6)
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) 0);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) (3 * sizeof(float)));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *) (6 * sizeof(float)));
-    glEnableVertexAttribArray(2);
-
-    glBindVertexArray(0);
-
     //czołg
-    buildTankv2();
+    buildTank();
     buildTankFromModel();
 
 
@@ -1526,14 +1395,9 @@ void imgui_render() {
 
                 ImGui::Separator();
 
-                // Obrót wieżyczki (Niezależny!)
+                // Obrót wieżyczki
                 if (ImGui::SliderFloat("Obrót Wieży", &tankTurretNode->Rotation.y, -180.0f, 180.0f)) {
                     tankTurretNode->updateLocalTransform();
-                }
-
-                // Podnoszenie lufy
-                if (ImGui::SliderFloat("Kąt Lufy", &tankBarrelNode->Rotation.x, -45.0f, 0.0f)) {
-                    tankBarrelNode->updateLocalTransform();
                 }
             }
         }
@@ -1581,9 +1445,6 @@ void mouse_callback(GLFWwindow *window, double xpos, double ypos) {
 
     if (currentMode == TANK_CONTROL) {
         turretYaw -= deltaX * mouseSensitivity;
-        //barrelPitch -= deltaY * mouseSensitivity;
-
-        //barrelPitch = glm::clamp(barrelPitch, minPitch, maxPitch);
     }
 }
 

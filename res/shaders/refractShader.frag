@@ -7,11 +7,12 @@ in vec3 Position;
 uniform vec3 viewPos;
 uniform samplerCube skybox;
 
+uniform vec3 iorValues;
+
 void main()
 {
     // Definiujemy trzy różne współczynniki IoR dla kanałów R, G i B
-    // Przykładowe wartości dla szkła:
-    vec3 ior = vec3(1.00 / 1.52, 1.00 / 1.55, 1.00 / 1.58);
+    vec3 ior = vec3(1.0 / iorValues.r, 1.0 / iorValues.g, 1.0 / iorValues.b);
 
     vec3 I = normalize(Position - viewPos);
     vec3 N = normalize(Normal);

@@ -80,27 +80,28 @@ const char *glsl_version = "#version 460";
 constexpr int32_t GL_VERSION_MAJOR = 4;
 constexpr int32_t GL_VERSION_MINOR = 6;
 
+//GUI
+// Wartości przygotowane pod efekt rozszczepienia (Dispersion)
+const glm::vec3 IOR_WATER = glm::vec3(1.325f, 1.333f, 1.341f); // Woda
+const glm::vec3 IOR_ICE = glm::vec3(1.305f, 1.309f, 1.313f); // Lód
+const glm::vec3 IOR_GLASS = glm::vec3(1.510f, 1.520f, 1.530f); // Szkło
+const glm::vec3 IOR_DIAMOND = glm::vec3(2.410f, 2.440f, 2.470f); // Diament (duża dyspersja)
 ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
 
-//===================Settings===================
+//===================Setting for changing===============
 // Rozmiar siatki domków
 const int gridSizeX = 200;
 const int gridSizeZ = 200;
 float spacing = 10.0f; // Odstępy między domkami
 
-// Ustawienia Czołgu
-// Globalne zmienne
-Model* tankModel = nullptr;
-float tankSpeed = 0.0f;
-float tankRotationSpeed = 0.0f;
-const float TANK_MAX_SPEED = 15.0f;
+//Szybkość czołgu
+const float TANK_MAX_SPEED = 20.0f;
 const float TANK_ROT_SPEED = 60.0f;
-float turretYaw = 0.0f;   // obrót wieżyczki lewo–prawo
-float trackUVOffset = 0.0f;
 
+//mouse
 float mouseSensitivity = 0.05f;
 
-//===================OpenGL===================
+//===================Objects===================
 //camera
 Camera camera(glm::vec3(0.0f, 0.0f, 10.0f)); // Startowa pozycja kamery
 bool firstMouse = true;
@@ -112,25 +113,34 @@ enum AppMode {
     GUI, FREE_CAMERA, TANK_CONTROL
 };
 AppMode currentMode = GUI;
-bool pointLightAnimate = true; // Checkbox: czy animować latające światło
 
-//obiekty sceny - Shadery
+// timing
+float deltaTime = 0.0f;
+float lastFrame = 0.0f;
+
+// Ustawienia Czołgu
+Model *tankModel = nullptr;
+float tankSpeed = 0.0f;
+float tankRotationSpeed = 0.0f;
+float turretYaw = 0.0f;   // obrót wieżyczki lewo–prawo
+float trackUVOffset = 0.0f;
+glm::vec3 iorValues = IOR_GLASS; // Domyślne wartości dla kanałów R, G, B
+
+// --- Shadery -------------------------------------------------------------
 Shader *objectShader = nullptr;
 Shader *lightSourceShader = nullptr;
 Shader *skyBoxShader = nullptr;
 Shader *reflectShader = nullptr;
 Shader *refractShader = nullptr;
 
-//VBO, VAO dla geometrii
+// --- VBO, VAO -------------------------------------------------------------
 unsigned int wallsVBO, wallsVAO; // Kostka (ściany)
 unsigned int lightSourceVAO;     // Kostka (wizualizacja światła)
 unsigned int roofVAO, roofVBO;   // Piramida (dach)
 unsigned int floorVAO, floorVBO; // Płaszczyzna (podłoga)
 unsigned int skyboxVAO, skyboxVBO; //Kostka (Skybox)
-unsigned int tankVAO;
 
-
-// --- INSTANCJONOWANIE (Optymalizacja) ---
+// INSTANCJONOWANIE
 // Bufory instancji przechowują macierze transformacji dla każdego domku
 unsigned int instanceVBO;      // VBO dla ścian
 unsigned int roofInstanceVBO;  // VBO dla dachów
@@ -138,33 +148,32 @@ unsigned int amountOfHouses;   // Całkowita liczba domków (X * Z)
 std::vector<glm::mat4> modelMatrices; // Macierze ścian w RAM
 std::vector<glm::mat4> roofMatrices;  // Macierze dachów w RAM
 
-
-// --- GRAF SCENY (Scene Graph) ---
-// Węzły hierarchii - dzięki temu transformacja rodzica wpływa na dzieci
+// --- GRAF SCENY -------------------------------------------------------------
+// Węzły hierarchii-dzięki temu transformacja rodzica wpływa na dzieci
 SceneNode *root;
 SceneNode *domkiNode; // Grupa trzymająca wszystkie domki
 SceneNode *floorNode;
 SceneNode *sunNode;         // Węzeł dla słońca
 SceneNode *pointLightNode;  // Węzeł dla latającej kulki
 std::vector<SceneNode *> spotLightNodes; // Węzły reflektorów
-std::vector<SceneNode *> domkiNodes; // Lista wskaźników do łatwego dostępu
+std::vector<SceneNode *> domkiNodes; // Lista wskaźników
 std::vector<SceneNode *> dachNodes;
+// --- CZOŁG ---
+SceneNode *tankBaseNode = nullptr;   // Korpus (Rodzic)
+SceneNode *tankTurretNode = nullptr; // Wieżyczka (Dziecko korpusu)
+SceneNode *tankBarrelNode = nullptr; // Lufa (Dziecko wieżyczki)
 
-
-// Tekstury (Diffuse + Specular dla Blinn-Phong)
+// --- TEKSTURY -------------------------------------------------------------
+// (Diffuse + Specular dla Blinn-Phong)
 unsigned int diffuseMapWalls;
 unsigned int diffuseMapRoof;
 unsigned int diffuseMapFloor;
 unsigned int specularMapWalls;
 unsigned int specularMapRoof;
 unsigned int specularMapFloor;
-unsigned int cubemapTexture;
+unsigned int cubeMapTexture;
 
-// timing
-float deltaTime = 0.0f;
-float lastFrame = 0.0f;
-
-// lighting
+// --- LIGHTING -------------------------------------------------------------
 // --- 1. ŚWIATŁO KIERUNKOWE (Słońce) ---
 glm::vec3 dirLightDirection = glm::vec3(-0.2f, -1.0f, -0.3f);
 glm::vec3 dirLightColor = glm::vec3(1.0f, 1.0f, 1.0f);
@@ -174,6 +183,7 @@ bool dirLightOn = true;
 glm::vec3 pointLightPos = glm::vec3(0.0f, 1.0f, 0.0f);
 glm::vec3 pointLightColor = glm::vec3(1.0f, 1.0f, 1.0f);
 bool pointLightOn = true;
+bool pointLightAnimate = true; // Checkbox: czy animować latające światło
 
 // --- 3. REFLEKTORY (Dwa niezależne spoty) ---
 struct SpotLightSettings {
@@ -183,7 +193,7 @@ struct SpotLightSettings {
     bool isOn;
 };
 
-// Konfiguracja reflektorów - ustawione tak, aby oświetlały dwa różne domki
+// Konfiguracja reflektorów-ustawione tak, aby oświetlały dwa różne domki
 SpotLightSettings spotLights[2] = {
         // Reflektor 1 (Biały) - oświetla ścianę domku
         {
@@ -200,11 +210,6 @@ SpotLightSettings spotLights[2] = {
                 true
         }
 };
-
-// --- CZOŁG (Scene Graph) ---
-SceneNode *tankBaseNode = nullptr;   // Korpus (Rodzic)
-SceneNode *tankTurretNode = nullptr; // Wieżyczka (Dziecko korpusu)
-SceneNode *tankBarrelNode = nullptr; // Lufa (Dziecko wieżyczki)
 
 //===================main loop===================
 int main(int, char **) {
@@ -264,9 +269,9 @@ void input() {
 
 
         // Ruch góra/dół
-        if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) camera.ProcessKeyboard(UP, deltaTime); // Spacja - Góra
+        if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) camera.ProcessKeyboard(UP, deltaTime); // Spacja-Góra
         if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
-            camera.ProcessKeyboard(DOWN, deltaTime); // Lewy Shift - Dół
+            camera.ProcessKeyboard(DOWN, deltaTime); // Lewy Shift-Dół
 
 
 
@@ -287,7 +292,8 @@ void update() {
     float radius = 10.0f;
     float speed = 1.0f;
 
-    // --- ANIMACJA ŚWIATŁA W GRAFIE ---
+// --- ANIMACJA ŚWIATŁA W GRAFIE -------------------------------------------------------------
+
     // Aktualizujemy pozycję w węźle grafu, a updateGlobal() przeliczy macierz
     if (pointLightNode && pointLightAnimate) {
         pointLightNode->Position.x = sin(time * speed) * radius;
@@ -301,7 +307,7 @@ void update() {
         sunNode->updateLocalTransform();
     }
 
-
+// --- PORUSZANIE CZOŁGU -------------------------------------------------------------
     if (currentMode == TANK_CONTROL && tankBaseNode) {
 
         // =========================================================
@@ -332,9 +338,9 @@ void update() {
         // =========================================================
         // Przesunięcie współrzędnych UV zależne od wektora prędkości liniowej
         if (std::abs(tankSpeed) > 0.1f || std::abs(tankRotationSpeed) > 0.1f) {
-            trackUVOffset -= tankSpeed * deltaTime * 0.05f;
+            trackUVOffset -= (tankSpeed + std::abs(tankRotationSpeed / 4)) * deltaTime * 0.05f;
 
-            // Normalizacja wartości offsetu do przedziału [0, 1]
+            // Normalizacja wartości offsetu do przedziału [0,1]
             if (trackUVOffset > 1.0f) trackUVOffset -= 1.0f;
             if (trackUVOffset < 0.0f) trackUVOffset += 1.0f;
         }
@@ -355,7 +361,8 @@ void update() {
         // Pozycjonowanie kamery w relacji do wieży (Dystans: 20, Wysokość: 5)
         camera.Position = turretWorldPos + (cameraOffsetDir * 20.0f) + glm::vec3(0.0f, 5.0f, 0.0f);
 
-        // Wyznaczanie LookTarget i rekonstrukcja bazy kamery
+        // Wyznaczanie look target i rekonstrukcja bazy kamery
+        // Kamera nie patrzy na tył wieży, ale w punkt daleko przed lufą
         glm::vec3 lookTarget = turretWorldPos + (barrelForward * 50.0f);
         camera.Front = glm::normalize(lookTarget - camera.Position);
         camera.Right = glm::normalize(glm::cross(camera.Front, glm::vec3(0.0f, 1.0f, 0.0f)));
@@ -373,6 +380,8 @@ void update() {
 void render() {
     glClearColor(clear_color.x, clear_color.y, clear_color.z, clear_color.w);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+// --- OBJECT SHADER -------------------------------------------------------------
 
     // ==============================================
     // === KONFIGURACJA SHADERA OBIEKTÓW ===
@@ -434,84 +443,7 @@ void render() {
     objectShader->setMat4("projection", projection);
     objectShader->setMat4("view", view);
 
-    // ==============================================
-    // === RYSOWANIE CZOŁGU (MODEL + SCENE GRAPH) ===
-    // ==============================================
-
-    if (tankBaseNode && tankModel) {
-
-        // --- 1. KONFIGURACJA MAPY ŚRODOWISKOWEJ (SKYBOX) ---
-        glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapTexture);
-
-        // --- 2. PARAMETRYZACJA GŁÓWNEGO SHADERA OBIEKTÓW ---
-        objectShader->use();
-        objectShader->setMat4("projection", projection);
-        objectShader->setMat4("view", view);
-        objectShader->setBool("isInstanced", false);
-
-        // --- 3. ITERACJA PO KOMPONENTACH GEOMETRII (MESH TRAVERSAL) ---
-        for (size_t i = 0; i < tankModel->meshes.size(); i++) {
-            const std::string& meshName = tankModel->meshNames[i];
-
-            // --- A. OBSŁUGA DYNAMICZNEGO OFFSETU UV (GĄSIENICE) ---
-            // Detekcja meshy gąsienic na podstawie nazewnictwa w pliku .obj.
-            bool isTrack = (meshName.find("Track") != std::string::npos ||
-                            meshName.find("track") != std::string::npos);
-            objectShader->setBool("isTrack", isTrack);
-            if (isTrack) {
-                objectShader->setFloat("trackUVOffset", trackUVOffset);
-            }
-
-            // --- B. SELEKCJA TRANSFORMACJI I SPECJALISTYCZNYCH SHADERÓW ---
-
-            // DZIAŁO: Wykorzystuje transformację z liścia hierarchii (BarrelNode).
-            if (meshName.find("Barrel") != std::string::npos || meshName.find("barrel") != std::string::npos ||
-                meshName.find("gun") != std::string::npos || meshName.find("Gun") != std::string::npos)
-            {
-                objectShader->setMat4("model", tankBarrelNode->globalTransform);
-                tankModel->meshes[i].Draw(*objectShader);
-            }
-
-                // WIEŻA: Implementacja efektu refrakcji (przezroczystość/załamanie światła).
-            else if (meshName.find("Turret") != std::string::npos || meshName.find("turret") != std::string::npos)
-            {
-                refractShader->use();
-                refractShader->setMat4("projection", projection);
-                refractShader->setMat4("view", view);
-                refractShader->setVec3("viewPos", camera.Position);
-                refractShader->setInt("skybox", 2); // Pobieranie danych z GL_TEXTURE2
-                refractShader->setMat4("model", tankTurretNode->globalTransform);
-
-                tankModel->meshes[i].Draw(*refractShader);
-                objectShader->use(); // Powrót do potoku głównego
-            }
-
-                // KOŁA: Implementacja efektu refleksji (odbicia lustrzane otoczenia).
-            else if (meshName.find("Wheel") != std::string::npos || meshName.find("wheel") != std::string::npos)
-            {
-                reflectShader->use();
-                reflectShader->setMat4("projection", projection);
-                reflectShader->setMat4("view", view);
-                reflectShader->setVec3("viewPos", camera.Position);
-                reflectShader->setInt("skybox", 2);
-                reflectShader->setMat4("model", tankBaseNode->globalTransform);
-
-                tankModel->meshes[i].Draw(*reflectShader);
-                objectShader->use();
-            }
-
-                // KADŁUB I POZOSTAŁE: Standardowy model oświetlenia Blinn-Phong.
-            else
-            {
-                objectShader->setMat4("model", tankBaseNode->globalTransform);
-                tankModel->meshes[i].Draw(*objectShader);
-            }
-        }
-
-        // Przywrócenie domyślnego stanu potoku renderującego.
-        objectShader->setBool("isTrack", false);
-    }
+// --- PODŁOGA -------------------------------------------------------------
 
     // ==============================================
     // === RYSOWANIE PODŁOGI ===
@@ -527,6 +459,8 @@ void render() {
     // Bierzemy macierz z grafu sceny (podłoga jest dzieckiem Root)
     objectShader->setMat4("model", floorNode->globalTransform);
     glDrawArrays(GL_TRIANGLES, 0, 6);
+
+// --- DOMKI -------------------------------------------------------------
 
     // ==============================================
     // === RYSOWANIE DOMKÓW (Instancjonowanie) ===
@@ -552,6 +486,8 @@ void render() {
 
     // Rysujemy 40000 dachów jednym wywołaniem
     glDrawArraysInstanced(GL_TRIANGLES, 0, 12, amountOfHouses);
+
+// --- ŚWIATŁO -------------------------------------------------------------
 
     // ==============================================
     // === WIZUALIZACJA ŚWIATEŁ (Kostki) ===
@@ -580,12 +516,92 @@ void render() {
         glDrawArrays(GL_TRIANGLES, 0, 36);
     }
 
+// --- CZOŁG -------------------------------------------------------------
+
+    // ==============================================
+    // === RYSOWANIE CZOŁGU (MODEL + SCENE GRAPH) ===
+    // ==============================================
+
+    if (tankBaseNode && tankModel) {
+
+        // --- 1. KONFIGURACJA MAPY ŚRODOWISKOWEJ (SKYBOX) ---
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, cubeMapTexture);
+
+        // --- 2. PARAMETRYZACJA GŁÓWNEGO SHADERA OBIEKTÓW ---
+        objectShader->use();
+        objectShader->setMat4("projection", projection);
+        objectShader->setMat4("view", view);
+        objectShader->setBool("isInstanced", false);
+
+        // --- 3. ITERACJA PO KOMPONENTACH GEOMETRII (MESH TRAVERSAL) ---
+        for (size_t i = 0; i < tankModel->meshes.size(); i++) {
+            const std::string &meshName = tankModel->meshNames[i];
+
+            // --- A. OBSŁUGA DYNAMICZNEGO OFFSETU UV (GĄSIENICE) ---
+            // Detekcja meshy gąsienic na podstawie nazewnictwa w pliku .obj.
+            bool isTrack = (meshName.find("Track") != std::string::npos ||
+                            meshName.find("track") != std::string::npos);
+            objectShader->setBool("isTrack", isTrack);
+            if (isTrack) {
+                objectShader->setFloat("trackUVOffset", trackUVOffset);
+            }
+
+            // --- B. SELEKCJA TRANSFORMACJI I SPECJALISTYCZNYCH SHADERÓW ---
+
+            // DZIAŁO: Wykorzystuje transformację z liścia hierarchii (barrel node).
+            if (meshName.find("Barrel") != std::string::npos || meshName.find("barrel") != std::string::npos ||
+                meshName.find("gun") != std::string::npos || meshName.find("Gun") != std::string::npos) {
+                objectShader->setMat4("model", tankBarrelNode->globalTransform);
+                tankModel->meshes[i].Draw(*objectShader);
+            }
+
+                // WIEŻA: Implementacja efektu refrakcji (przezroczystość/załamanie światła).
+            else if (meshName.find("Turret") != std::string::npos || meshName.find("turret") != std::string::npos) {
+                refractShader->use();
+                refractShader->setMat4("projection", projection);
+                refractShader->setMat4("view", view);
+                refractShader->setVec3("viewPos", camera.Position);
+                refractShader->setInt("skybox", 2); // Pobieranie danych z GL_TEXTURE2
+                refractShader->setVec3("iorValues", iorValues);
+                refractShader->setMat4("model", tankTurretNode->globalTransform);
+
+                tankModel->meshes[i].Draw(*refractShader);
+                objectShader->use(); // Powrót do potoku głównego
+            }
+
+                // KOŁA: Implementacja efektu refleksji (odbicia lustrzane otoczenia).
+            else if (meshName.find("Wheel") != std::string::npos || meshName.find("wheel") != std::string::npos) {
+                reflectShader->use();
+                reflectShader->setMat4("projection", projection);
+                reflectShader->setMat4("view", view);
+                reflectShader->setVec3("viewPos", camera.Position);
+                reflectShader->setInt("skybox", 2);
+                reflectShader->setMat4("model", tankBaseNode->globalTransform);
+
+                tankModel->meshes[i].Draw(*reflectShader);
+                objectShader->use();
+            }
+
+                // KADŁUB I POZOSTAŁE: Standardowy model oświetlenia Blinn-Phong.
+            else {
+                objectShader->setMat4("model", tankBaseNode->globalTransform);
+                tankModel->meshes[i].Draw(*objectShader);
+            }
+        }
+
+        // Przywrócenie domyślnego stanu potoku renderującego.
+        objectShader->setBool("isTrack", false);
+    }
+
+// --- SKYBOX -------------------------------------------------------------
+
     // ==============================================
     // === SKYBOX RENDER CUBE MAP ===
     // ==============================================
     // draw skybox as last
-    glDepthFunc(
-            GL_LEQUAL);  // change depth function so depth test passes when values are equal to depth buffer's content
+    glDepthFunc(GL_LEQUAL);  //Less or Equal
+    // change depth function so depth test passes when values are equal to depth buffer's content
     skyBoxShader->use();
     view = glm::mat4(glm::mat3(camera.GetViewMatrix())); // remove translation from the view matrix
     skyBoxShader->setMat4("view", view);
@@ -593,7 +609,7 @@ void render() {
     // skybox cube
     glBindVertexArray(skyboxVAO);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapTexture);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, cubeMapTexture);
     glDrawArrays(GL_TRIANGLES, 0, 36);
     glBindVertexArray(0);
     glDepthFunc(GL_LESS); // set depth function back to default
@@ -648,7 +664,7 @@ void calculateDeltaTime() {
 // +Z (front)
 // -Z (back)
 // -------------------------------------------------------
-unsigned int loadCubemap(std::vector<std::string> faces) {
+unsigned int loadCubeMap(std::vector<std::string> faces) {
     unsigned int textureID;
     glGenTextures(1, &textureID);
     glBindTexture(GL_TEXTURE_CUBE_MAP, textureID);
@@ -721,6 +737,9 @@ void buildTank() {
 
 bool init() {
     srand(time(nullptr)); // Ziarno losowości dla obrotów domków
+
+// --- GLFW -------------------------------------------------------------
+
     // ==============================================
     // === INICJALIZACJA GLFW I OKNA ===
     // ==============================================
@@ -753,6 +772,8 @@ bool init() {
 
     camera.MovementSpeed = 20.0f; // Szybsza kamera dla dużej mapy
 
+// --- SHADERY -------------------------------------------------------------
+
     // ==============================================
     // === KOMPILACJA SHADERÓW ===
     // ==============================================
@@ -774,6 +795,8 @@ bool init() {
     skyBoxShader = new Shader(skyVertPath.c_str(), skyFragPath.c_str());
     reflectShader = new Shader(reflectVertPath.c_str(), reflectFragPath.c_str());
     refractShader = new Shader(reflectVertPath.c_str(), refractFragPath.c_str());
+
+// --- WIERZCHOŁKI -------------------------------------------------------------
 
     // ==============================================
     // === DANE WIERZCHOŁKÓW ===
@@ -856,6 +879,8 @@ bool init() {
             0.0f, 0.5f, 0.0f, -1.0f, 0.5f, 0.0f, 0.5f, 0.0f
     };
 
+// --- TEKSTURY -------------------------------------------------------------
+
     // ==============================================
     // === ŁADOWANIE TEKSTUR ===
     // ==============================================
@@ -865,6 +890,8 @@ bool init() {
     specularMapWalls = loadTexture((rootPath + "/res/textures/container2_specular.png").c_str());
     specularMapRoof = loadTexture((rootPath + "/res/textures/blue_wooden_roof_specular.png").c_str());
     specularMapFloor = loadTexture((rootPath + "/res/textures/Poliigon_GrassPatchyGround_specular.jpg").c_str());
+
+// --- DOMKI -------------------------------------------------------------
 
     // ==============================================
     // === GENEROWANIE GRAFU SCENY I POZYCJI ===
@@ -932,6 +959,8 @@ bool init() {
         }
     }
 
+// --- ŚWIATŁO -------------------------------------------------------------
+
     // Dodajemy światła do Grafu Sceny (żeby ruszały się razem z całą sceną)
 
     // 1. SŁOŃCE
@@ -962,6 +991,8 @@ bool init() {
         spotLightNodes.push_back(spotNode);
     }
 
+// --- PODŁOGA -------------------------------------------------------------
+
     // Obliczanie rozmiaru podłogi (żeby pasowała idealnie do siatki domków)
     float mapSizeX = gridSizeX * spacing;
     float mapSizeZ = gridSizeZ * spacing;
@@ -985,6 +1016,7 @@ bool init() {
             halfSizeX, floorY, -halfSizeZ, 0.0f, 1.0f, 0.0f, uvTilingX, uvTilingZ
     };
 
+// --- VAO, VBO -------------------------------------------------------------
 
     // --- BUFORY DLA INSTANCJI ---
     // Tworzymy VBO, które będą trzymać macierze dla każdego z 40000 domków
@@ -1107,18 +1139,6 @@ bool init() {
 
     glBindVertexArray(0);
 
-    // Konfiguracja jednostek tekstur w shaderze
-    objectShader->use();
-    objectShader->setInt("material.diffuse", 0);
-    objectShader->setInt("material.specular", 1);
-
-    // Callbacki
-    glfwSetCursorPosCallback(window, mouse_callback);
-    glfwSetScrollCallback(window, scroll_callback);
-    glfwSetKeyCallback(window, key_callback);
-
-    spdlog::info("Utworzono {} domków (siatka {}x{})", amountOfHouses, gridSizeX, gridSizeZ);
-
     // --- INICJALNY UPDATE MACIERZY ---
     // Robimy to raz na starcie, żeby nie obciążać CPU w pętli renderowania
     root->updateGlobal();
@@ -1128,7 +1148,35 @@ bool init() {
         roofMatrices[i] = dachNodes[i]->globalTransform;
     }
 
-    //SKYBOX
+    // Wysyłamy dane do GPU
+    glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, amountOfHouses * sizeof(glm::mat4), modelMatrices.data());
+
+    glBindBuffer(GL_ARRAY_BUFFER, roofInstanceVBO);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, amountOfHouses * sizeof(glm::mat4), roofMatrices.data());
+
+    spdlog::info("Utworzono {} domków (siatka {}x{})", amountOfHouses, gridSizeX, gridSizeZ);
+
+// --- KONFIGURACJA SHADERA -------------------------------------------------------------
+
+    // Konfiguracja jednostek tekstur w shaderze
+    objectShader->use();
+    objectShader->setInt("material.diffuse", 0);
+    objectShader->setInt("material.specular", 1);
+
+// --- CALLBACKI -------------------------------------------------------------
+
+    glfwSetCursorPosCallback(window, mouse_callback);
+    glfwSetScrollCallback(window, scroll_callback);
+    glfwSetKeyCallback(window, key_callback);
+
+// --- CZOŁG -------------------------------------------------------------
+
+    buildTank();
+    buildTankFromModel();
+
+// --- SKYBOX -------------------------------------------------------------
+
     float skyboxVertices[] = {
             // positions
             -1.0f, 1.0f, -1.0f,
@@ -1190,6 +1238,7 @@ bool init() {
 //                    rootPath + "/res/textures/skybox/front.jpg",
 //                    rootPath + "/res/textures/skybox/back.jpg"
 //            };
+
     std::vector<std::string> faces
             {
                     rootPath + "/res/textures/Storforsen4/posx.jpg",
@@ -1199,64 +1248,29 @@ bool init() {
                     rootPath + "/res/textures/Storforsen4/posz.jpg",
                     rootPath + "/res/textures/Storforsen4/negz.jpg"
             };
-    cubemapTexture = loadCubemap(faces);
+    cubeMapTexture = loadCubeMap(faces);
 
     skyBoxShader->use();
     skyBoxShader->setInt("skybox", 0);
-
-    //czołg
-    buildTank();
-    buildTankFromModel();
-
-
-    // Wysyłamy dane do GPU
-    glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
-    glBufferSubData(GL_ARRAY_BUFFER, 0, amountOfHouses * sizeof(glm::mat4), modelMatrices.data());
-
-    glBindBuffer(GL_ARRAY_BUFFER, roofInstanceVBO);
-    glBufferSubData(GL_ARRAY_BUFFER, 0, amountOfHouses * sizeof(glm::mat4), roofMatrices.data());
 
     return true;
 }
 
 
 //===================gui functions===================
-void init_imgui() {
-    // Inicjalizacja ImGui
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGuiIO &io = ImGui::GetIO();
-    (void) io;
-
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
-    ImGui_ImplOpenGL3_Init(glsl_version);
-
-    ImGui::StyleColorsDark();
-}
-
-void imgui_begin() {
-    ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplGlfw_NewFrame();
-    ImGui::NewFrame();
-}
-
 void imgui_render() {
     // Panel kontrolny aplikacji
     {
-        static float f = 0.0f;
-        static int counter = 0;
-
         ImGui::Begin("Panel Kontrolny", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-        ImGui::ColorEdit3("Kolor tła", (float *) &clear_color);
-        ImGui::Separator();
+        //ImGui::ColorEdit3("Kolor tła", (float *) &clear_color);
 
         // Info o trybie sterowania
+        ImGui::Text("Sterowanie:");
+        ImGui::Text("Wcisnij '1, 2, 3' aby zmienic tryb");
         if (currentMode == GUI) {
             ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "TRYB 1: GUI (Myszka odblokowana)");
-            ImGui::Text("Wcisnij 'Q' aby wrocic do kamery");
         } else if (currentMode == FREE_CAMERA) {
             ImGui::TextColored(ImVec4(0.0f, 0.0f, 1.0f, 1.0f), "TRYB 2: KAMERA (Sterowanie WSAD)");
-            ImGui::Text("Wcisnij 'Q' aby zmienic ustawienia");
         } else if (currentMode == TANK_CONTROL) {
             ImGui::TextColored(ImVec4(0.0f, 1.0f, 0.0f, 1.0f), "TRYB 3: CZOLG (Sterowanie WSAD)");
         }
@@ -1399,6 +1413,20 @@ void imgui_render() {
                 if (ImGui::SliderFloat("Obrót Wieży", &tankTurretNode->Rotation.y, -180.0f, 180.0f)) {
                     tankTurretNode->updateLocalTransform();
                 }
+
+                ImGui::Separator();
+                ImGui::Text("Efekt Refrakcji (Wiezyczka):");
+                if (ImGui::Button("Woda")) { iorValues = IOR_WATER; }
+                ImGui::SameLine();
+                if (ImGui::Button("Lód")) { iorValues = IOR_ICE; }
+                ImGui::SameLine();
+                if (ImGui::Button("Szklo")) { iorValues = IOR_GLASS; }
+                ImGui::SameLine();
+                if (ImGui::Button("Diament")) { iorValues = IOR_DIAMOND; }
+
+                // Wyświetlenie aktualnych wartości dla precyzyjnej kontroli
+                ImGui::SliderFloat3("Manual IoR (RGB)", &iorValues.x, 1.0f, 3.0f);
+                ImGui::Separator();
             }
         }
 
@@ -1411,6 +1439,24 @@ void imgui_render() {
 
 }
 
+void init_imgui() {
+    // Inicjalizacja ImGui
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO &io = ImGui::GetIO();
+    (void) io;
+
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplOpenGL3_Init(glsl_version);
+
+    ImGui::StyleColorsDark();
+}
+
+void imgui_begin() {
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplGlfw_NewFrame();
+    ImGui::NewFrame();
+}
 
 void imgui_end() {
     ImGui::Render();

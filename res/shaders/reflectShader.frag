@@ -5,7 +5,7 @@ in vec3 Normal;
 in vec3 Position;
 
 uniform vec3 viewPos;
-uniform samplerCube skybox; // To jest Twoja tekstura cubemapy
+uniform samplerCube skybox; // Tekstura cubemapy
 
 void main() {
     vec3 I = normalize(Position - viewPos);     // Wektor od kamery do obiektu
